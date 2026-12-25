@@ -140,7 +140,7 @@ export function AudioVideoPage() {
     if (!media.length) return;
     batchController.add(media, { ...override(), ...extra });
     for (const f of media) {
-      if (f.size > LARGE_FILE_MB * 1024 * 1024) toast(t('File exceeds {mb} MB — this may use a lot of memory in the browser.', { mb: LARGE_FILE_MB }), 'warn');
+      if (f.size > LARGE_FILE_MB * 1024 * 1024) toast(t('File exceeds {mb} MB and may use a lot of memory in the browser.', { mb: LARGE_FILE_MB }), 'warn');
     }
   };
 
@@ -189,7 +189,7 @@ export function AudioVideoPage() {
           <div className="eyebrow">{t('Audio & Video')}</div>
           <h1 className="page-title">{t('Transcribe audio & video')}</h1>
           <p className="page-sub">
-            {t('Files are decoded and recognized locally. Drop several at once — they are processed one after another.')}
+            {t('Files are decoded and recognized locally. Drop several at once; they are processed one after another.')}
           </p>
         </div>
       </div>
@@ -240,9 +240,9 @@ export function AudioVideoPage() {
               {t('Quality mode')}
             </label>
             <select id="av-quality" className="select" value={quality} onChange={(e) => setQuality(e.target.value as JobOptions['quality'])}>
-              <option value="fast">{t('Fast — beam 1')}</option>
-              <option value="balanced">{t('Balanced — beam 2')}</option>
-              <option value="accurate">{t('Accurate — beam 4')}</option>
+              <option value="fast">{t('Fast (beam 1)')}</option>
+              <option value="balanced">{t('Balanced (beam 2)')}</option>
+              <option value="accurate">{t('Accurate (beam 4)')}</option>
             </select>
             <div className="field-hint">{t('Higher beams are more accurate but slower. Beam 4 also applies TinyASR’s paragraph model.')}</div>
           </div>
@@ -255,7 +255,7 @@ export function AudioVideoPage() {
               className="input"
               value={hints}
               onChange={(e) => setHints(e.target.value)}
-              placeholder={t('Names, titles or topics TinyASR should expect (optional)')}
+              placeholder={t('Names, titles or topics (optional)')}
               maxLength={200}
             />
           </div>
@@ -305,7 +305,7 @@ export function AudioVideoPage() {
         </div>
         <div style={{ fontWeight: 650, fontSize: 15 }}>{t('Drop audio or video files here')}</div>
         <div className="text-sm" style={{ color: 'var(--muted)', maxWidth: '62ch' }}>
-          {t('or click to browse. MP3, WAV, M4A, FLAC, OGG, MP4, MOV, MKV, WebM, AVI, MPEG, TS — up to several hours each.')}
+          {t('or click to browse. Supports MP3, WAV, M4A, FLAC, OGG, MP4, MOV, MKV, WebM, AVI, MPEG and TS, up to several hours each.')}
         </div>
         <input
           ref={inputRef}

@@ -273,7 +273,7 @@ export function StudioPage({ projectId }: { projectId: string }) {
             toast(t('Media is not stored for playback after reload') + (saved.error ? `: ${saved.error}` : ''), 'warn');
           }
         } else {
-          toast(t('Media is played from this file only — it is larger than the {mb} MB storage limit.', { mb: s.keepMediaMaxMb }), 'info');
+          toast(t('Media is played from this file only because it is larger than the {mb} MB storage limit.', { mb: s.keepMediaMaxMb }), 'info');
         }
         updateProject(next);
       } catch (err) {
@@ -347,7 +347,7 @@ export function StudioPage({ projectId }: { projectId: string }) {
               ? {
                   ...r,
                   phase: 'model',
-                  detail: mp.phase === 'download' ? `${formatBytes(mp.loaded)} / ${formatBytes(mp.total)} — ${mp.sourceLabel}` : '',
+                  detail: mp.phase === 'download' ? `${formatBytes(mp.loaded)} / ${formatBytes(mp.total)} · ${mp.sourceLabel}` : '',
                   progress: 0.22 + 0.08 * (mp.phase === 'download' ? (mp.total > 0 ? mp.loaded / mp.total : 0) : 1),
                 }
               : r,
@@ -592,7 +592,7 @@ export function StudioPage({ projectId }: { projectId: string }) {
           <div className="flex flex-wrap items-center gap-2">
             <span className="dot" style={{ color: 'var(--accent)' }} />
             <span style={{ fontWeight: 650 }}>
-              {t('Re-transcribing')} “{reJob.file.name}” — {t(PHASE_LABEL[reJob.phase] ?? 'Working…')}
+              {t('Re-transcribing')} “{reJob.file.name}” · {t(PHASE_LABEL[reJob.phase] ?? 'Working…')}
             </span>
             <span className="text-xs" style={{ color: 'var(--muted)' }}>
               {reJob.detail}
@@ -799,9 +799,9 @@ export function StudioPage({ projectId }: { projectId: string }) {
                   {t('Quality mode')}
                 </label>
                 <select id="re-quality" className="select" value={reDraft.quality} onChange={(e) => setReDraft({ ...reDraft, quality: e.target.value as QualityMode })}>
-                  <option value="fast">{t('Fast — beam 1')}</option>
-                  <option value="balanced">{t('Balanced — beam 2')}</option>
-                  <option value="accurate">{t('Accurate — beam 4')}</option>
+                  <option value="fast">{t('Fast (beam 1)')}</option>
+                  <option value="balanced">{t('Balanced (beam 2)')}</option>
+                  <option value="accurate">{t('Accurate (beam 4)')}</option>
                 </select>
               </div>
             </div>
@@ -815,7 +815,7 @@ export function StudioPage({ projectId }: { projectId: string }) {
                 value={reDraft.hints}
                 maxLength={200}
                 onChange={(e) => setReDraft({ ...reDraft, hints: e.target.value })}
-                placeholder={t('Names, titles or topics TinyASR should expect (optional)')}
+                placeholder={t('Names, titles or topics (optional)')}
               />
             </div>
           </div>

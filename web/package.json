@@ -2,7 +2,8 @@
   "name": "goftar-studio",
   "private": true,
   "version": "2.0.0",
-  "description": "Goftar Studio 2.0 (Graphite) — a local-first, browser-based speech-to-text studio powered by Telegram's TinyASR (WebAssembly).",
+  "description": "Goftar Studio 2.0 (Graphite): a local speech-to-text studio that runs Telegram's TinyASR WebAssembly engine in the browser.",
+  "author": "AmirMohammad Fallah <a.m.fallah@aol.com>",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "engines": {

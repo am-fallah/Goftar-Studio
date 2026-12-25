@@ -32,7 +32,7 @@ async function fetchVerified(url: string, opts: { sha256?: string; gz?: boolean;
   if (opts.sha256) {
     const actual = await sha256Hex(buf);
     if (actual !== opts.sha256) {
-      throw new Error(`${opts.label}: integrity check failed — SHA-256 ${actual.slice(0, 12)}… does not match the pinned ${opts.sha256.slice(0, 12)}…`);
+      throw new Error(`${opts.label}: integrity check failed. SHA-256 ${actual.slice(0, 12)}… does not match the pinned ${opts.sha256.slice(0, 12)}…`);
     }
   }
   return buf;

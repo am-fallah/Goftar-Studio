@@ -92,7 +92,7 @@ test('long-form file: progress/RTF/ETA, mid-run checkpoint, cancel keeps a parti
   await expect(job).toHaveAttribute('data-job-stage', 'transcribing');
   await job.getByRole('button', { name: 'Cancel', exact: true }).click();
   await expect(job).toHaveAttribute('data-job-status', 'cancelled', { timeout: 30_000 });
-  await expect(job).toContainText('Cancelled — partial transcript saved to Projects');
+  await expect(job).toContainText('Cancelled: partial transcript saved to Projects');
   await expect(job.getByRole('button', { name: 'Cancel', exact: true })).toHaveCount(0);
   await expect(job.getByRole('button', { name: 'Open partial transcript' })).toBeVisible();
   await expect(job.getByRole('button', { name: 'Retry', exact: true })).toBeVisible();
@@ -189,7 +189,7 @@ test('long-form file: progress/RTF/ETA, mid-run checkpoint, cancel keeps a parti
   await expect(page.locator('.job-row')).toHaveCount(1);
   const cancelledRow = page.locator(`.job-row[data-job-id="${runId}"]`);
   await expect(cancelledRow).toHaveAttribute('data-job-status', 'cancelled', { timeout: 30_000 });
-  await expect(cancelledRow).toContainText('Cancelled — partial transcript saved to Projects');
+  await expect(cancelledRow).toContainText('Cancelled: partial transcript saved to Projects');
   await expect(cancelledRow.getByRole('button', { name: 'Open partial transcript' })).toBeVisible();
   const thirdId = await openTranscriptFromJob(page, cancelledRow);
   expect(thirdId).not.toBe(secondId);

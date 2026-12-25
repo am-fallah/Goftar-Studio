@@ -7,10 +7,13 @@ import { baseLang, modelById, modelForLanguage, normLang, resolveLanguageForMode
 import {
   BUNDLED_PREVIEW_MODELS,
   deleteModel,
+  discardBackup,
+  getBackupMeta,
   getModelData,
   getModelMeta,
   installModel,
   listInstalledModels,
+  rollbackModel,
   type InstallProgress,
 } from '../models/store';
 import { chunkPcm, concatPcm, decodeMedia, type DecodedAudio } from '../audio/decode';
@@ -210,6 +213,16 @@ class AsrService {
     return { ids, codes, candidatesCsv: codes.join(',') };
   }
 
+  /** Unload a model from the worker (if loaded) so the next use picks up an updated revision. */
+  async unloadModel(modelId: string): Promise<void> {
+    if (!this.engine?.loaded.has(modelId)) return;
+    try {
+      await this.engine.unloadModel(modelId);
+    } catch (err) {
+      console.warn(`[models] could not unload ${modelId}: ${errMessage(err)}`);
+    }
+  }
+
   /** Load a model into the worker, installing (bundled copy first, then remote mirrors) when needed. */
   async ensureModel(modelId: string, settings: Settings, onProgress?: (p: InstallProgress) => void, signal?: AbortSignal): Promise<void> {
     const engine = this.engine;
@@ -226,7 +239,9 @@ class AsrService {
       if (meta) {
         data = await getModelData(modelId).catch(() => null);
         if (data) {
-          const ok = data.byteLength === model.rawBytes && (await sha256Hex(data)) === model.sha256;
+          // Verify against the hash recorded at install/update time; updated packs carry a newer verified hash than
+          // the catalog pin, and pinned packs carry the same hash as the catalog.
+          const ok = data.byteLength === meta.rawBytes && (await sha256Hex(data)) === meta.sha256;
           if (!ok) {
             console.warn(`[models] stored ${modelId} failed verification; removing and reinstalling`);
             await deleteModel(modelId).catch(() => undefined);
@@ -240,7 +255,19 @@ class AsrService {
         if (!data) throw new Error(`Model ${modelId} was installed but could not be read back from storage.`);
       }
       if (signal?.aborted) throw new DOMException('cancelled', 'AbortError');
-      await engine.loadModel(modelId, data);
+      try {
+        await engine.loadModel(modelId, data);
+        // The updated revision loaded successfully: the previous copy is no longer needed for rollback.
+        await discardBackup(modelId).catch(() => undefined);
+      } catch (loadErr) {
+        const backup = await getBackupMeta(modelId).catch(() => null);
+        if (!backup) throw loadErr;
+        console.warn(`[models] ${modelId} failed to load; rolling back to the previous version`);
+        const restored = await rollbackModel(modelId).catch(() => null);
+        const prevData = restored ? await getModelData(modelId).catch(() => null) : null;
+        if (!restored || !prevData) throw loadErr;
+        await engine.loadModel(modelId, prevData);
+      }
     })();
     this.loadingModels.set(modelId, task);
     try {

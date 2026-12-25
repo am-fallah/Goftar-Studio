@@ -122,7 +122,7 @@ export function LivePage() {
       try {
         const now = new Date();
         const stamp = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')} ${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}`;
-        const name = `Live recording — ${stamp}`;
+        const name = `Live recording ${stamp}`;
         const wavName = `${sanitizeFileName(name)}.wav`;
         const s = getSettings();
         const id = uid('prj');
@@ -232,7 +232,7 @@ export function LivePage() {
           </div>
         </div>
 
-        <div className="card card-pad grid gap-4">
+        <div className="card card-pad grid gap-4" data-state="done">
           <div className="flex flex-wrap items-center gap-2">
             <span className="badge badge-good">
               <IconCheck size={13} /> {t('Done')}
@@ -251,7 +251,7 @@ export function LivePage() {
                   : t('Second pass found no changes.')}
               </span>
             )}
-            {dur < 0.8 && hasText && <span className="badge badge-warn">{t('Recording is very short — speak a little longer for a better result.')}</span>}
+            {dur < 0.8 && hasText && <span className="badge badge-warn">{t('Recording is very short. Speak a little longer for a better result.')}</span>}
           </div>
 
           {live.notice && (
@@ -280,7 +280,7 @@ export function LivePage() {
           ) : (
             <div className="callout">
               <IconInfo size={15} />
-              <span>{t('No speech recognized')} — {t('The recording or file did not contain recognizable speech. Try a different language or model, or check the audio level.')}</span>
+              <span>{t('No speech recognized')}. {t('The recording or file did not contain recognizable speech. Try a different language or model, or check the audio level.')}</span>
             </div>
           )}
 
@@ -342,78 +342,84 @@ export function LivePage() {
 
       <div className="live-layout">
         <div className="live-main">
-          <section className="live-stage" aria-live="polite">
+          <section
+            className={`live-stage${live.status === 'listening' ? ' is-live' : ''}${live.status === 'paused' ? ' is-paused' : ''}${live.status === 'starting' || live.status === 'stopping' || live.status === 'refining' ? ' is-processing' : ''}`}
+            aria-live="polite"
+            data-state={live.status}
+          >
             <div className="live-stage-head">
               <div className="live-status-group">
-              {live.status === 'starting' ? (
-                <>
-                  <Spinner size={15} />
-                  <span className="badge badge-accent">{t('Preparing model…')}</span>
-                </>
-              ) : live.status === 'listening' ? (
-                <>
-                  <span className="rec-dot" aria-hidden="true" />
-                  <span className="badge badge-accent">{live.level > 0.02 ? t('Listening — speak now') : t('Listening…')}</span>
-                </>
-              ) : live.status === 'paused' ? (
-                <span className="badge badge-warn">{t('Paused')}</span>
-              ) : live.status === 'stopping' ? (
-                <span className="badge badge-accent">{t('Finishing…')}</span>
-              ) : live.status === 'refining' ? (
-                <span className="badge badge-accent">
-                  <IconSparkles size={12} /> {t('Refining transcript…')}
-                </span>
-              ) : live.status === 'error' ? (
-                <span className="badge badge-bad">{t('Error')}</span>
-              ) : (
-                <span className="badge">{t('Ready')}</span>
-              )}
+                {live.status === 'starting' ? (
+                  <>
+                    <Spinner size={15} />
+                    <span className="badge badge-accent">{t('Preparing model…')}</span>
+                  </>
+                ) : live.status === 'listening' ? (
+                  <>
+                    <span className="rec-dot" aria-hidden="true" />
+                    <span className="badge badge-accent">{live.level > 0.02 ? t('Listening: speak now') : t('Listening…')}</span>
+                  </>
+                ) : live.status === 'paused' ? (
+                  <span className="badge badge-warn">{t('Paused')}</span>
+                ) : live.status === 'stopping' ? (
+                  <span className="badge badge-accent">
+                    <Spinner size={12} /> {t('Finishing…')}
+                  </span>
+                ) : live.status === 'refining' ? (
+                  <span className="badge badge-accent">
+                    <IconSparkles size={12} /> {t('Refining transcript…')}
+                  </span>
+                ) : live.status === 'error' ? (
+                  <span className="badge badge-bad">{t('Error')}</span>
+                ) : (
+                  <span className="badge">{t('Ready')}</span>
+                )}
 
-              {live.status !== 'idle' && live.status !== 'error' && (
-                <span className="badge" aria-label={t('Elapsed')}>
-                  {formatClock(live.elapsedSec, { tenths: true })}
-                </span>
-              )}
-              {(live.status === 'listening' || live.status === 'paused' || live.status === 'stopping' || live.status === 'refining') && live.language && (
-                <span className="badge">
-                  <IconGlobe size={12} />
-                  {languageName(live.language, settings.uiLang)}
-                  {live.modelId ? ` · ${modelById(live.modelId)?.nameEn ?? live.modelId}` : ''}
-                </span>
-              )}
-              {live.auto && live.lid && (live.status === 'listening' || live.status === 'paused') && (
-                <span className={`badge ${live.lid.sure ? 'badge-good' : ''}`} title={live.lid.top.map((c) => `${c.lang} ${(c.p * 100).toFixed(0)}%`).join(' · ')}>
-                  {live.lid.top[0] ? `${languageName(live.lid.top[0].lang, settings.uiLang)} ${Math.round(live.lid.top[0].p * 100)}%` : ''}
-                  {' · '}
-                  {live.lid.sure ? t('confirmed') : t('not sure yet')}
-                </span>
-              )}
+                {live.status !== 'idle' && live.status !== 'error' && (
+                  <span className="badge" aria-label={t('Elapsed')}>
+                    {formatClock(live.elapsedSec, { tenths: true })}
+                  </span>
+                )}
+                {(live.status === 'listening' || live.status === 'paused' || live.status === 'stopping' || live.status === 'refining') && live.language && (
+                  <span className="badge">
+                    <IconGlobe size={12} />
+                    {languageName(live.language, settings.uiLang)}
+                    {live.modelId ? ` · ${modelById(live.modelId)?.nameEn ?? live.modelId}` : ''}
+                  </span>
+                )}
+                {live.auto && live.lid && (live.status === 'listening' || live.status === 'paused') && (
+                  <span className={`badge ${live.lid.sure ? 'badge-good' : ''}`} title={live.lid.top.map((c) => `${c.lang} ${(c.p * 100).toFixed(0)}%`).join(' · ')}>
+                    {live.lid.top[0] ? `${languageName(live.lid.top[0].lang, settings.uiLang)} ${Math.round(live.lid.top[0].p * 100)}%` : ''}
+                    {' · '}
+                    {live.lid.sure ? t('confirmed') : t('not sure yet')}
+                  </span>
+                )}
               </div>
               <span className="timer" aria-live="off">
                 {formatClock(live.status === 'idle' || live.status === 'error' || live.status === 'starting' ? 0 : live.elapsedSec)}
               </span>
             </div>
 
-            <div className={`waveform-well${live.status === 'listening' ? ' is-live' : ''}`}>
+            <div className="waveform" aria-hidden="true" data-state={live.status}>
               {live.status === 'idle' || live.status === 'error' ? (
-                <div className="waveform" aria-hidden="true">
-                  {Array.from({ length: BAR_COUNT }).map((_, i) => (
-                    <span key={i} style={{ height: 4 + 10 * Math.abs(Math.sin(i / 6)) * Math.abs(Math.cos(i / 11)), opacity: 0.22 }} />
-                  ))}
-                </div>
+                Array.from({ length: BAR_COUNT }).map((_, i) => (
+                  <span key={i} style={{ height: 4 + 10 * Math.abs(Math.sin(i / 6)) * Math.abs(Math.cos(i / 11)), opacity: 0.22 }} />
+                ))
+              ) : live.status === 'paused' || live.status === 'stopping' || live.status === 'refining' ? (
+                Array.from({ length: BAR_COUNT }).map((_, i) => (
+                  <span key={i} style={{ height: 4 + 5 * Math.abs(Math.sin(i / 7)) * Math.abs(Math.cos(i / 13)) }} />
+                ))
               ) : (
-                <div className="waveform" aria-hidden="true">
-                  {Array.from({ length: BAR_COUNT }).map((_, i) => {
-                    const v = bars[i] ?? 0;
-                    const h = Math.max(3, Math.min(64, Math.sqrt(v) * 70));
-                    return <span key={i} style={{ height: h, opacity: 0.35 + 0.65 * Math.min(1, v * 4) }} />;
-                  })}
-                </div>
+                Array.from({ length: BAR_COUNT }).map((_, i) => {
+                  const v = bars[i] ?? 0;
+                  const h = Math.max(3, Math.min(64, Math.sqrt(v) * 70));
+                  return <span key={i} style={{ height: h, opacity: 0.35 + 0.65 * Math.min(1, v * 4) }} />;
+                })
               )}
             </div>
 
             <div className="live-level">
-              <div className="flex items-center justify-between text-xs mb-1.5" style={{ color: 'var(--muted)' }}>
+              <div className="live-level-head">
                 <span>{t('Input level')}</span>
                 <span className="tabular-nums">
                   {live.status === 'listening' || live.status === 'paused' ? `${live.dbfs.toFixed(0)} dBFS` : t('No signal')}
@@ -441,7 +447,7 @@ export function LivePage() {
               {(live.status === 'idle' || live.status === 'error') && (
                 <Button variant="record" size="lg" onClick={start} disabled={available.codes.length === 0}>
                   <IconMic size={18} />
-                  {t('Start')}
+                  {t('Start recording')}
                 </Button>
               )}
               {live.status === 'starting' && (
@@ -450,19 +456,27 @@ export function LivePage() {
                 </Button>
               )}
               {live.status === 'listening' && (
-                <Button variant="secondary" size="lg" onClick={() => void liveController.pause()}>
-                  <IconPause size={16} />
-                  {t('Pause')}
-                </Button>
+                <>
+                  <Button variant="danger" size="lg" onClick={() => void liveController.stop()}>
+                    <IconStop size={16} />
+                    {t('Stop')}
+                  </Button>
+                  <Button variant="secondary" size="lg" onClick={() => void liveController.pause()}>
+                    <IconPause size={16} />
+                    {t('Pause')}
+                  </Button>
+                  <Button variant="ghost" size="lg" onClick={() => setConfirmDiscard(true)}>
+                    <IconTrash size={16} />
+                    {t('Discard')}
+                  </Button>
+                </>
               )}
               {live.status === 'paused' && (
-                <Button variant="primary" size="lg" onClick={() => void liveController.resume()}>
-                  <IconPlay size={16} />
-                  {t('Resume')}
-                </Button>
-              )}
-              {(live.status === 'listening' || live.status === 'paused') && (
                 <>
+                  <Button variant="primary" size="lg" onClick={() => void liveController.resume()}>
+                    <IconPlay size={16} />
+                    {t('Resume')}
+                  </Button>
                   <Button variant="danger" size="lg" onClick={() => void liveController.stop()}>
                     <IconStop size={16} />
                     {t('Stop')}
@@ -573,7 +587,8 @@ export function LivePage() {
               value={hints}
               disabled={busy || live.status === 'starting'}
               onChange={(e) => setHints(e.target.value)}
-              placeholder={t('Names, titles or topics TinyASR should expect (optional)')}
+              placeholder={t('Names, titles or topics (optional)')}
+              title={t('Names, titles or topics (optional)')}
               maxLength={200}
             />
             <div className="field-hint">{t('Biases recognition towards the words you type here.')}</div>

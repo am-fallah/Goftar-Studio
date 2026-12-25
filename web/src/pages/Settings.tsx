@@ -216,9 +216,9 @@ export function SettingsPage({ section }: { section?: string }) {
                   value={settings.quality}
                   onChange={(v) => setSettings({ quality: v as QualityMode })}
                   options={[
-                    { value: 'fast', label: t('Fast — beam 1') },
-                    { value: 'balanced', label: t('Balanced — beam 2') },
-                    { value: 'accurate', label: t('Accurate — beam 4') },
+                    { value: 'fast', label: t('Fast (beam 1)') },
+                    { value: 'balanced', label: t('Balanced (beam 2)') },
+                    { value: 'accurate', label: t('Accurate (beam 4)') },
                   ]}
                 />
                 <div className="field-hint">
@@ -556,7 +556,7 @@ function StorageSection({ installedCount }: { installedCount: number }) {
         <div className="callout callout-warn mt-2 text-[12.5px]">
           <IconAlert size={15} />
           <span>
-            {t('Best-effort — the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.')}{' '}
+            {t('Best-effort storage: the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.')}{' '}
             <button
               type="button"
               className="underline"
@@ -741,7 +741,7 @@ function DiagnosticsSection() {
                   ? `TinyASR API ${engine.apiVersion} · ${engine.multiThreaded ? t('multi-threaded') : t('single thread')} (${engine.threads} ${t('threads')}) · ${engine.relaxed ? t('relaxed SIMD') : t('SIMD')}`
                   : liveBusy
                     ? t('Engine is initializing…')
-                    : t('Not started yet — it starts on the first transcription.')}
+                    : t('Not started yet. It starts on the first transcription.')}
               </td>
             </tr>
             {rows.map(([k, v]) => (
@@ -813,6 +813,15 @@ function AboutSection() {
         <div className="kv">
           <dt>{t('Application')}</dt>
           <dd>Goftar Studio · {t('Version')} {APP_VERSION}</dd>
+        </div>
+        <div className="kv">
+          <dt>{t('Developer')}</dt>
+          <dd>
+            AmirMohammad Fallah ·{' '}
+            <a href="mailto:a.m.fallah@aol.com" className="underline">
+              a.m.fallah@aol.com
+            </a>
+          </dd>
         </div>
         <div className="kv">
           <dt>{t('Speech engine')}</dt>

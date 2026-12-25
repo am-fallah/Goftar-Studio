@@ -27,7 +27,7 @@ if ('serviceWorker' in navigator && import.meta.env.PROD) {
       const t = (k: string) => translate(getSettings().uiLang, k);
       const offerUpdate = (worker: ServiceWorker | null) => {
         if (!worker) return;
-        toast(t('Update ready — reload to use the new version'), 'info', {
+        toast(t('Update ready. Reload to use the new version.'), 'info', {
           actionLabel: t('Reload'),
           timeout: 0,
           onAction: () => {

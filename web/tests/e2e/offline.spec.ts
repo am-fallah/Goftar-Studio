@@ -79,7 +79,8 @@ test('offline after one online visit: app shell, routes and Persian transcriptio
   expect(await page.evaluate(() => ({ coi: crossOriginIsolated, sab: typeof SharedArrayBuffer !== 'undefined' }))).toEqual({ coi: true, sab: true });
   // The status badge (shown in the mobile top bar) reflects the offline state after the reload.
   await expect(page.locator('.mobile-topbar .badge')).toHaveText('Offline');
-  await expect(page.locator('aside.sidebar .privacy-pill')).toContainText('Nothing leaves this browser.');
+  await expect(page.locator('aside.sidebar .sidebar-meta a', { hasText: 'Privacy' })).toHaveAttribute('href', '#/privacy');
+  await expect(page.locator('.privacy-pill')).toHaveCount(0);
 
   // Deep-link navigation that the server would normally answer with index.html is served by the SW fallback.
   await page.goto('/some/deep/link/that/does/not/exist/on/the/server', { waitUntil: 'load' });

@@ -1,12 +1,13 @@
-Goftar Studio — NOTICE and third-party attribution
-==================================================
+Goftar Studio: NOTICE and third-party attribution
+================================================
 
 Goftar Studio
+  Developer: AmirMohammad Fallah <a.m.fallah@aol.com>
   Copyright (C) 2026 Goftar Studio contributors
   License: GNU General Public License v3.0 or later (GPL-3.0-or-later)
   Source:  the corresponding-source archives shipped alongside every production build at /source/
-           (goftar-studio-1.0.0-source.tar.gz, goftar-studio-1.0.0-runtime-models.tar.gz,
-           goftar-studio-1.0.0-ffmpeg.tar.gz) — see /source/README.txt and docs/licensing.md
+           (goftar-studio-2.0.0-source.tar.gz, goftar-studio-2.0.0-runtime-models.tar.gz,
+           goftar-studio-2.0.0-ffmpeg.tar.gz); see /source/README.txt and docs/licensing.md
 
 This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public
 License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any
@@ -41,7 +42,9 @@ TinyASR (runtime, core assets and language models)
     fa.tzf.gz           Persian
     en-ru-uk.tzf.gz     English, Russian, Ukrainian
   The other 36 language packs are fetched on demand from upstream / configured mirrors or imported from local
-  files; every pack is verified against its pinned SHA-256 (upstream/probe.json) before use.
+  files; every pack is verified against its pinned SHA-256 (upstream/probe.json) before use. Official updates are fetched
+  from the same Hugging Face repository, verified against the upstream SHA-256, and kept only when the bundled
+  runtime supports the pack's TZF container version.
   TinyLID / Silero VAD / TinyASR are provided by their authors; this project is not affiliated with or endorsed
   by them or by Telegram.
 

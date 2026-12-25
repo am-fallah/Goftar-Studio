@@ -12,7 +12,6 @@ import {
   IconCube,
   IconFolder,
   IconHome,
-  IconLock,
   IconMenu,
   IconMic,
   IconSettings,
@@ -87,7 +86,7 @@ export function App() {
   useEffect(() => {
     if (wasOnline.current === online) return;
     wasOnline.current = online;
-    if (!online) toast(t('Offline — using cached app and installed packs'), 'warn');
+    if (!online) toast(t('Offline. Using the cached app and installed packs.'), 'warn');
     else toast(t('Back online'), 'info');
   }, [online, t]);
 
@@ -105,7 +104,7 @@ export function App() {
       licenses: t('Licenses'),
     };
     const part = names[route.name] ?? '';
-    document.title = part ? `${part} — Goftar Studio` : 'Goftar Studio — Local Speech to Text';
+    document.title = part ? `${part} · Goftar Studio` : 'Goftar Studio · Local Speech to Text';
   }, [route, t]);
 
   const active = activeNav(route);
@@ -218,25 +217,19 @@ export function App() {
         </nav>
 
         <div className="sidebar-foot">
-          <div className="privacy-pill">
-            <span className="privacy-pill-icon">
-              <IconLock size={14} />
-            </span>
-            <div>
-              <strong>{t('100% on-device')}</strong>
-              {t('Nothing leaves this browser.')}{' '}
-              <a href="#/privacy" onClick={() => setMenuOpen(false)}>
-                {t('Privacy')}
-              </a>
-            </div>
-          </div>
           <div className="sidebar-meta">
             <span>
               {t('Version')} {APP_VERSION} · GPL-3.0
             </span>
-            <a href="#/licenses" onClick={() => setMenuOpen(false)}>
-              {t('Licenses')}
-            </a>
+            <span className="sidebar-meta-links">
+              <a href="#/privacy" onClick={() => setMenuOpen(false)}>
+                {t('Privacy')}
+              </a>
+              <span aria-hidden="true">·</span>
+              <a href="#/licenses" onClick={() => setMenuOpen(false)}>
+                {t('Licenses')}
+              </a>
+            </span>
           </div>
         </div>
       </aside>
@@ -250,7 +243,7 @@ export function App() {
           <span className="mobile-topbar-title">Goftar Studio</span>
           <span className={`badge mobile-topbar-badge ${online ? 'badge-good' : 'badge-warn'}`}>
             <span className="dot" />
-            {online ? t('100% on-device') : t('Offline')}
+            {online ? t('Online') : t('Offline')}
           </span>
         </header>
 

@@ -142,9 +142,11 @@ try {
   await open(page, '/live');
   await shot(page, '07-live.png', { fullPage: false });
 
-  // 9. Settings (appearance).
+  // 9. Settings (appearance) and Settings → About (developer credit).
   await open(page, '/settings');
   await shot(page, '08-settings.png', { fullPage: false });
+  await open(page, '/settings?s=about');
+  await shot(page, '18-settings-about.png', { fullPage: false });
 
   // 10. Privacy & Licenses.
   await open(page, '/privacy');
@@ -183,6 +185,25 @@ try {
   await shot(page, '13-studio-persian-rtl-dark.png');
   await open(page, '/');
   await shot(page, '14-home-persian-rtl-dark.png', { fullPage: false });
+  // Live stage in dark theme (English, then Persian RTL).
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('goftar.settings.v1') || '{}');
+    s.uiLang = 'en';
+    s.persianDigits = false;
+    localStorage.setItem('goftar.settings.v1', JSON.stringify(s));
+  });
+  await page.reload({ waitUntil: 'load' });
+  await open(page, '/live');
+  await shot(page, '19-live-dark.png', { fullPage: false });
+  await page.evaluate(() => {
+    const s = JSON.parse(localStorage.getItem('goftar.settings.v1') || '{}');
+    s.uiLang = 'fa';
+    s.persianDigits = true;
+    localStorage.setItem('goftar.settings.v1', JSON.stringify(s));
+  });
+  await page.reload({ waitUntil: 'load' });
+  await open(page, '/live');
+  await shot(page, '20-live-persian-rtl-dark.png', { fullPage: false });
 
   // 13. Video project with the player + subtitle overlay (light theme, English UI).
   await page.evaluate(() => {
@@ -225,6 +246,9 @@ try {
   m.on('pageerror', (e) => problems.push(`mobile pageerror: ${e.message}`));
   await open(m, '/');
   await shot(m, '16-mobile-home.png', { fullPage: false });
+  await open(m, '/live');
+  await shot(m, '21-mobile-live.png', { fullPage: false });
+  await open(m, '/');
   await m.getByRole('button', { name: 'Open menu' }).click();
   await m.locator('aside.sidebar.open').waitFor();
   await shot(m, '17-mobile-drawer.png', { fullPage: false });

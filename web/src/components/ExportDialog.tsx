@@ -15,9 +15,9 @@ const FORMATS: Array<{ value: ExportFormat; label: string; hint: string; ext: st
   { value: 'md', label: 'Markdown', hint: 'Markdown document', ext: '.md', group: 'text' },
   { value: 'json', label: 'JSON', hint: 'Structured JSON', ext: '.json', group: 'text' },
   { value: 'csv', label: 'CSV', hint: 'Spreadsheet CSV', ext: '.csv', group: 'text' },
-  { value: 'srt', label: 'SRT', hint: 'Subtitles — SubRip', ext: '.srt', group: 'subs' },
-  { value: 'vtt', label: 'WebVTT', hint: 'Subtitles — WebVTT', ext: '.vtt', group: 'subs' },
-  { value: 'sbv', label: 'SBV', hint: 'Subtitles — YouTube SBV', ext: '.sbv', group: 'subs' },
+  { value: 'srt', label: 'SRT', hint: 'Subtitles (SubRip)', ext: '.srt', group: 'subs' },
+  { value: 'vtt', label: 'WebVTT', hint: 'Subtitles (WebVTT)', ext: '.vtt', group: 'subs' },
+  { value: 'sbv', label: 'SBV', hint: 'Subtitles (YouTube SBV)', ext: '.sbv', group: 'subs' },
 ];
 
 const isSubtitle = (f: ExportFormat): boolean => f === 'srt' || f === 'vtt' || f === 'sbv';
@@ -190,7 +190,7 @@ export function ExportDialog({
               {t('Preview')}
             </span>
             <span className="text-xs" style={{ color: 'var(--muted)' }}>
-              {t('The full file is downloaded — this is a short preview.')}
+              {t('The full file is downloaded; this is a short preview.')}
             </span>
           </div>
           <pre

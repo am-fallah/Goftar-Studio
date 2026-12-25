@@ -321,7 +321,7 @@ export function TranscriptEditor({ project, onChange, activeTime, onSeek, playin
                   type="button"
                   className="segment-time segment-time-btn"
                   onClick={() => onSeek(seg.start, true)}
-                  title={`${t('Play')} — ${formatClock(seg.start, { tenths: true })}`}
+                  title={`${t('Play')} · ${formatClock(seg.start, { tenths: true })}`}
                   aria-label={t('Segment {n}, {a} to {b}', { n: i + 1, a: formatClock(seg.start), b: formatClock(seg.end) })}
                 >
                   {formatClock(seg.start)}

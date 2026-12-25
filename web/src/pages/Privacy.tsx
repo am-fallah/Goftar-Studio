@@ -11,7 +11,7 @@ export function PrivacyPage() {
       <div className="page-head">
         <div>
           <div className="eyebrow">{t('Privacy')}</div>
-          <h1 className="page-title">{t('Your audio never leaves this browser.')}</h1>
+          <h1 className="page-title">{t('What happens to your data')}</h1>
           <p className="page-sub">
             {t('Goftar Studio is a static web app. There is no Goftar server, no account system, no analytics and no telemetry.')}
           </p>
@@ -28,7 +28,7 @@ export function PrivacyPage() {
             <li>• {t('Transcripts, subtitle cues, speaker labels, edits and project metadata (IndexedDB).')}</li>
             <li>• {t('Installed TinyASR language packs and the TinyLID detector, verified by checksum (IndexedDB).')}</li>
             <li>• {t('Source media saved for playback, when enabled, in the browser’s private file system (OPFS).')}</li>
-            <li>• {t('Settings, including your theme and interface language (localStorage).')}</li>
+            <li>• {t('Settings, including your theme and interface language, and the time of the last model update check (localStorage).')}</li>
           </ul>
         </section>
 
@@ -48,11 +48,14 @@ export function PrivacyPage() {
             <IconShield size={17} /> {t('Network requests that can happen')}
           </h2>
           <p className="mt-2 text-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.7 }}>
-            {t('After the app is loaded, it only uses the network in two cases:')}
+            {t('After the app is loaded, it only uses the network when you ask it to:')}
           </p>
           <ul className="mt-2 grid gap-1.5 text-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.7 }}>
             <li>
               • {t('Downloading a language pack you explicitly install on the Models page, from the bundled copy, your custom mirror, Hugging Face or GitHub. The request contains only the model file name. Every download is verified against the pinned SHA-256 checksum before it is stored or used.')}
+            </li>
+            <li>
+              • {t('Checking for language pack updates from the Models page. This contacts Hugging Face for the repository revision and file list, then downloads the packs you choose to update. Audio, transcripts and project data are never included, and the check never runs on its own.')}
             </li>
             <li>
               • {t('Downloading a new version of the app itself when you reload while online.')}
@@ -82,7 +85,7 @@ export function PrivacyPage() {
           <p className="mt-2 text-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.7 }}>
             {t('The speech engine is TinyASR by dkaraush (Telegram), compiled to WebAssembly and pinned to commit')}{' '}
             <span className="mono">{UPSTREAM.commit.slice(0, 12)}</span>. {t('Models are published in the Hugging Face repository')}{' '}
-            <span className="mono">{UPSTREAM.hfRepo}</span>. {t('Only when you choose to download a pack do those hosts see a request for that file, as with any download.')}
+            <span className="mono">{UPSTREAM.hfRepo}</span>. {t('Those hosts see a request for a file or the repository metadata only when you download a pack or check for updates, as with any download.')}
           </p>
         </section>
       </article>

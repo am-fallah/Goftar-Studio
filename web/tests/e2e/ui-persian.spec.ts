@@ -4,7 +4,7 @@
 //   - Persian interface: switching the interface language to فارسی flips the shell to RTL (dir="rtl"), translates the
 //     navigation and page headings, persists across reloads, and works together with Persian digits (cue numbers) and the
 //     display normalisation setting. Switching back restores LTR English.
-//   - Mobile viewport (390×844): top bar with the on-device badge, off-canvas drawer opened from "Open menu" and closed
+//   - Mobile viewport (390×844): top bar with the Online/Offline indicator, off-canvas drawer opened from "Open menu" and closed
 //     by navigation / backdrop, no horizontal overflow on the main pages.
 //   - Privacy and Licenses pages render their content and links.
 
@@ -186,14 +186,14 @@ test('Persian interface: RTL shell, translated navigation, Persian digits, persi
   await expect(page.locator('.cue-row .cue-index').first()).toHaveText('1');
 });
 
-test('mobile (390×844): top bar, on-device badge, off-canvas drawer navigation, no horizontal overflow', async ({ page }) => {
+test('mobile (390×844): top bar, connection indicator, off-canvas drawer navigation, no horizontal overflow', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openApp(page, '/');
 
-  // Top bar with the brand and the on-device badge is visible; the desktop sidebar is closed (off-screen).
+  // Top bar with the brand and the connection indicator is visible; the desktop sidebar is closed (off-screen).
   const topbar = page.locator('.mobile-topbar');
   await expect(topbar).toBeVisible();
-  await expect(topbar.locator('.badge')).toHaveText('100% on-device');
+  await expect(topbar.locator('.badge')).toHaveText('Online');
   await expect(page.locator('aside.sidebar.open')).toHaveCount(0);
   await expect(page.locator('aside.sidebar')).not.toBeInViewport();
 
@@ -250,12 +250,13 @@ test('mobile (390×844): top bar, on-device badge, off-canvas drawer navigation,
     expect(o.scroll, `${label} overflows horizontally on mobile (${o.scroll} > ${o.inner})`).toBeLessThanOrEqual(o.inner);
   }
 
-  // The privacy pill and Licenses link live in the drawer footer and work on mobile too.
+  // The quiet footer with Privacy and Licenses links lives in the drawer and works on mobile too.
   await openBtn.click();
-  await expect(drawer.locator('.privacy-pill')).toContainText('Nothing leaves this browser.');
+  await expect(drawer.locator('.sidebar-meta')).toContainText('Privacy');
+  await expect(drawer.locator('.privacy-pill')).toHaveCount(0);
   await drawer.getByRole('link', { name: 'Privacy' }).click();
   await expect(page.locator('aside.sidebar.open')).toHaveCount(0);
-  await expect(page.locator('main h1')).toHaveText('Your audio never leaves this browser.');
+  await expect(page.locator('main h1')).toHaveText('What happens to your data');
   await openBtn.click();
   await drawer.getByRole('link', { name: 'Licenses' }).click();
   await expect(page.locator('aside.sidebar.open')).toHaveCount(0);
@@ -265,7 +266,7 @@ test('mobile (390×844): top bar, on-device badge, off-canvas drawer navigation,
 
 test('privacy and licenses pages state the local-only guarantees, attribution and license', async ({ page }) => {
   await openApp(page, '/privacy');
-  await expect(page.locator('main h1')).toHaveText('Your audio never leaves this browser.');
+  await expect(page.locator('main h1')).toHaveText('What happens to your data');
   const privacy = page.locator('main');
   await expect(privacy).toContainText('There is no Goftar server, no account system, no analytics and no telemetry.');
   await expect(privacy).toContainText('What stays on your device');
@@ -273,9 +274,11 @@ test('privacy and licenses pages state the local-only guarantees, attribution an
   await expect(privacy).toContainText('No Web Speech API or remote speech service is used as a substitute.');
   await expect(privacy).toContainText('Network requests that can happen');
   await expect(privacy).toContainText('Every download is verified against the pinned SHA-256 checksum before it is stored or used.');
+  await expect(privacy).toContainText('Checking for language pack updates from the Models page.');
   await expect(privacy).toContainText('Once the app shell and the packs you need are cached, the app works with the network completely disabled.');
-  // The sidebar privacy pill links here, and the page links onward to storage settings.
-  await expect(page.locator('.privacy-pill a', { hasText: 'Privacy' })).toHaveAttribute('href', '#/privacy');
+  // The sidebar footer links here, and the page links onward to storage settings.
+  await expect(page.locator('aside.sidebar .sidebar-meta a', { hasText: 'Privacy' })).toHaveAttribute('href', '#/privacy');
+  await expect(page.locator('.privacy-pill')).toHaveCount(0);
   await privacy.locator('a[href="#/settings?s=storage"]').first().click();
   await expect(page.locator('main h1')).toHaveText('Settings');
 

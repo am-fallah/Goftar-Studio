@@ -1,24 +1,56 @@
 {
-  "name": "Goftar Studio — Local Speech to Text",
+  "name": "Goftar Studio · Local Speech to Text",
   "short_name": "Goftar",
   "id": "/",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "display_override": [
+    "window-controls-overlay",
+    "standalone",
+    "minimal-ui"
+  ],
   "background_color": "#111113",
   "theme_color": "#111113",
   "lang": "en",
   "dir": "ltr",
-  "description": "Private, local-first speech-to-text studio for live dictation, audio and video transcription, and subtitles. Powered by TinyASR WebAssembly; media never leaves your device.",
-  "categories": ["productivity", "utilities"],
+  "description": "Local speech-to-text studio for live dictation, audio and video transcription, and subtitles. Runs on the TinyASR WebAssembly engine in your browser.",
+  "categories": [
+    "productivity",
+    "utilities"
+  ],
   "icons": [
-    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
   ],
   "shortcuts": [
-    { "name": "Live Transcription", "short_name": "Live", "url": "/#/live", "description": "Dictate with the microphone" },
-    { "name": "Audio & Video", "short_name": "Audio & Video", "url": "/#/audio", "description": "Transcribe an audio or video file" }
+    {
+      "name": "Live Transcription",
+      "short_name": "Live",
+      "url": "/#/live",
+      "description": "Dictate with the microphone"
+    },
+    {
+      "name": "Audio & Video",
+      "short_name": "Audio & Video",
+      "url": "/#/audio",
+      "description": "Transcribe an audio or video file"
+    }
   ]
 }

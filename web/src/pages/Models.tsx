@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useT } from '../lib/i18n';
-import { refreshInstalledModels, useInstalledModels } from '../lib/hooks';
+import { refreshInstalledModels, useBatchJobs, useInstalledModels, useLiveState, useOnline } from '../lib/hooks';
 import { useSettings, setSettings } from '../lib/settings';
 import {
   ASR_MODELS,
@@ -18,13 +18,24 @@ import {
   hasBundledCopy,
   installModel,
   installModelFromFile,
+  listBackupMetas,
   modelSources,
   requestPersistentStorage,
-  verifyInstalledModel,
+  verifyInstalledModelState,
   type InstallProgress,
   type ModelMeta,
   type StorageEstimate,
 } from '../lib/models/store';
+import {
+  checkForModelUpdates,
+  evaluateModelUpdate,
+  installModelUpdate,
+  isTranscriptionActive,
+  loadUpdateCache,
+  restorePreviousModel,
+  type ModelUpdateStatus,
+  type UpdateCache,
+} from '../lib/models/updates';
 import { addLog } from '../lib/diagnostics';
 import { formatBytes } from '../lib/util';
 import { toast } from '../components/Toasts';
@@ -33,6 +44,7 @@ import {
   IconAlert,
   IconCheck,
   IconDownload,
+  IconRefresh,
   IconSearch,
   IconShield,
   IconTrash,
@@ -61,6 +73,17 @@ export function ModelsPage() {
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [installing, setInstalling] = useState<Record<string, InstallState>>({});
+  const [updateCache, setUpdateCache] = useState<UpdateCache | null>(() => loadUpdateCache());
+  const [checking, setChecking] = useState(false);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const [updatingAll, setUpdatingAll] = useState(false);
+  const [backups, setBackups] = useState<ModelMeta[]>([]);
+  const online = useOnline();
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+  const jobs = useBatchJobs();
+  const live = useLiveState();
+  const transcriptionActive = isTranscriptionActive(live.status, jobs);
   const [uninstallTarget, setUninstallTarget] = useState<CatalogModel | null>(null);
   const [verifying, setVerifying] = useState<string | null>(null);
   const [storage, setStorage] = useState<StorageEstimate | null>(null);
@@ -72,6 +95,7 @@ export function ModelsPage() {
   const importRef = useRef<HTMLInputElement>(null);
 
   const installedMap = useMemo(() => new Map(installed.map((m) => [m.id, m])), [installed]);
+  const backupIds = useMemo(() => new Set(backups.map((m) => m.id)), [backups]);
 
   const refreshStorage = () => {
     void estimateStorage().then(setStorage);
@@ -79,6 +103,28 @@ export function ModelsPage() {
   useEffect(() => {
     refreshStorage();
   }, [installed.length]);
+  useEffect(() => {
+    let alive = true;
+    void listBackupMetas()
+      .then((rows) => {
+        if (alive) setBackups(rows);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [installed]);
+
+  const updateStatuses = useMemo(() => {
+    const out = new Map<string, ModelUpdateStatus>();
+    for (const m of ASR_MODELS) {
+      const meta = installedMap.get(m.id);
+      if (meta) out.set(m.id, evaluateModelUpdate(m, meta, updateCache));
+    }
+    return out;
+  }, [installedMap, updateCache]);
+  const availableUpdates = ASR_MODELS.filter((m) => updateStatuses.get(m.id)?.state === 'update-available');
+  const needsNewerApp = ASR_MODELS.filter((m) => updateStatuses.get(m.id)?.state === 'requires-app-update');
 
   // Probe which preview packs are actually available in the bundle (beyond the known list).
   useEffect(() => {
@@ -173,11 +219,16 @@ export function ModelsPage() {
   const doVerify = async (model: CatalogModel) => {
     setVerifying(model.id);
     try {
-      const ok = await verifyInstalledModel(model);
-      if (ok) toast(t('Checksum verified.'), 'success');
-      else {
+      const state = await verifyInstalledModelState(model);
+      if (state === 'ok') toast(t('Checksum verified.'), 'success');
+      else if (state === 'restored') {
         await refreshInstalledModels();
-        toast(t('Checksum mismatch — the stored model was damaged or incomplete and has been removed.'), 'error');
+        refreshStorage();
+        toast(t('The installed pack failed verification. The previous version was restored.'), 'warn');
+      } else if (state === 'removed') {
+        await refreshInstalledModels();
+        refreshStorage();
+        toast(t('Checksum mismatch: the stored model was damaged or incomplete and has been removed.'), 'error');
       }
     } catch (err) {
       toast(t('Something went wrong') + ': ' + errMsg(err), 'error');
@@ -213,7 +264,123 @@ export function ModelsPage() {
     toast(ok ? t('Persistent storage granted.') : t('The browser did not grant persistent storage.'), ok ? 'success' : 'warn');
   };
 
+  const doCheck = async () => {
+    if (checking) return;
+    setChecking(true);
+    setCheckError(null);
+    try {
+      const cache = await checkForModelUpdates();
+      setUpdateCache(cache);
+      addLog('models', 'info', `checked for updates: upstream revision ${cache.release.revision.slice(0, 12)}`);
+    } catch (err) {
+      const msg = errMsg(err);
+      setCheckError(msg);
+      addLog('models', 'warn', `update check failed: ${msg}`);
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const startUpdate = async (model: CatalogModel): Promise<'ok' | 'failed' | 'aborted'> => {
+    if (!updateCache) return 'failed';
+    if (transcriptionActive) {
+      toast(t('An active transcription is using the models. Stop it before updating.'), 'warn');
+      return 'failed';
+    }
+    if (aborters.current[model.id]) return 'failed';
+    const ac = new AbortController();
+    aborters.current[model.id] = ac;
+    const total = updateCache.packs[model.id]?.gzBytes ?? 0;
+    const label = `Hugging Face (${UPSTREAM.hfRepo})`;
+    setInstalling((prev) => ({
+      ...prev,
+      [model.id]: { progress: { modelId: model.id, phase: 'download', loaded: 0, total, sourceLabel: label, attempt: 1 }, error: null },
+    }));
+    try {
+      const res = await installModelUpdate(model, updateCache, {
+        signal: ac.signal,
+        onProgress: (p) => setInstalling((prev) => ({ ...prev, [model.id]: { progress: p, error: null } })),
+      });
+      if (res.outcome === 'updated') {
+        addLog('models', 'info', `updated ${model.id} to revision ${updateCache.release.revision.slice(0, 12)}`);
+        toast(t('“{name}” was updated to the latest revision.', { name: model.nameEn }), 'success');
+      } else if (res.outcome === 'requires-app-update') {
+        addLog('models', 'warn', `update ${model.id} needs a newer app (TZF${res.tzfVersion})`);
+        toast(t('The latest “{name}” pack needs a newer app version. It was not installed.', { name: model.nameEn }), 'warn');
+      } else {
+        addLog('models', 'info', `update ${model.id}: content already matches upstream revision ${updateCache.release.revision.slice(0, 12)}`);
+        toast(t('“{name}” already matches the latest upstream content.', { name: model.nameEn }), 'info');
+      }
+      await refreshInstalledModels();
+      refreshStorage();
+      setInstalling((prev) => {
+        const next = { ...prev };
+        delete next[model.id];
+        return next;
+      });
+      return 'ok';
+    } catch (err) {
+      const aborted = err instanceof DOMException && err.name === 'AbortError';
+      setInstalling((prev) => {
+        const next = { ...prev };
+        if (aborted) delete next[model.id];
+        else next[model.id] = { progress: null, error: errMsg(err) };
+        return next;
+      });
+      if (aborted) {
+        toast(t('Download cancelled.'), 'info');
+        return 'aborted';
+      }
+      addLog('models', 'error', `update ${model.id} failed: ${errMsg(err)}`);
+      toast(t('Update failed') + ': ' + errMsg(err), 'error');
+      return 'failed';
+    } finally {
+      delete aborters.current[model.id];
+    }
+  };
+
+  const startUpdateAll = async () => {
+    if (updatingAll || transcriptionActive || !updateCache) return;
+    setUpdatingAll(true);
+    try {
+      for (const m of ASR_MODELS) {
+        const st = updateStatuses.get(m.id);
+        if (st?.state !== 'update-available') continue;
+        const res = await startUpdate(m);
+        if (res === 'aborted') break;
+      }
+    } finally {
+      setUpdatingAll(false);
+    }
+  };
+
+  const doRestore = async (model: CatalogModel) => {
+    if (transcriptionActive) {
+      toast(t('An active transcription is using the models. Stop it before updating.'), 'warn');
+      return;
+    }
+    try {
+      await restorePreviousModel(model.id);
+      addLog('models', 'info', `restored previous version of ${model.id}`);
+      await refreshInstalledModels();
+      refreshStorage();
+      toast(t('Previous version restored.'), 'success');
+    } catch (err) {
+      toast(t('Something went wrong') + ': ' + errMsg(err), 'error');
+    }
+  };
+
   const pendingRemote = modelSources(ASR_MODELS[0], settings);
+  const locale = settings.uiLang === 'fa' ? 'fa-IR' : 'en-US';
+  const checkedLabel = updateCache
+    ? new Date(updateCache.checkedAt).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' })
+    : null;
+  const upstreamModifiedLabel = updateCache?.release.lastModified
+    ? new Date(updateCache.release.lastModified).toLocaleDateString(locale, { dateStyle: 'medium' })
+    : null;
+  const commitDateLabel = updateCache?.release.commitDate
+    ? new Date(updateCache.release.commitDate).toLocaleDateString(locale, { dateStyle: 'medium' })
+    : null;
 
   return (
     <div className="page models-page" style={{ maxWidth: 1080 }}>
@@ -222,10 +389,118 @@ export function ModelsPage() {
           <div className="eyebrow">{t('Models')}</div>
           <h1 className="page-title">{t('Language packs')}</h1>
           <p className="page-sub">
-            {t('TinyASR models are small, fast WebAssembly language packs. Install the ones you need — they are verified against pinned SHA-256 checksums and then work offline.')}
+            {t('TinyASR models are small, fast WebAssembly language packs. Install the ones you need; they are verified against SHA-256 checksums and then work offline.')}
           </p>
         </div>
       </div>
+
+      <section className="card card-pad model-updates mb-4" aria-labelledby="model-updates-title">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div style={{ minWidth: 0 }}>
+            <h2 id="model-updates-title" className="card-title" style={{ padding: 0 }}>
+              <IconRefresh size={15} />
+              {t('Model updates')}
+            </h2>
+            <p className="text-sm mt-1.5" style={{ color: 'var(--muted)', maxWidth: '72ch' }}>
+              {t('Checks Hugging Face for newer language pack revisions. The check runs only when you ask.')}
+            </p>
+            <div className="model-update-meta text-xs mt-2">
+              {updateCache ? (
+                <>
+                  <span>{t('Last checked: {time}', { time: checkedLabel ?? '' })}</span>
+                  <span className="mono" title={`${UPSTREAM.hfRepo} @ ${updateCache.release.revision}`}>
+                    {t('Upstream revision {sha}', { sha: updateCache.release.revision.slice(0, 10) })}
+                  </span>
+                  {upstreamModifiedLabel && <span>{t('Updated {date}', { date: upstreamModifiedLabel })}</span>}
+                  {updateCache.release.commitTitle && (
+                    <span title={commitDateLabel ?? undefined}>
+                      {t('Latest commit: {title}', { title: updateCache.release.commitTitle })}
+                      {commitDateLabel ? ` · ${commitDateLabel}` : ''}
+                    </span>
+                  )}
+                </>
+              ) : (
+                <span>{t('Never checked')}</span>
+              )}
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {availableUpdates.length > 0 && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => void startUpdateAll()}
+                loading={updatingAll}
+                disabled={!online || transcriptionActive || settings.modelSourceMode === 'local'}
+              >
+                {!updatingAll && <IconDownload size={13} />}
+                {updatingAll ? t('Updating…') : `${t('Update all')} (${availableUpdates.length})`}
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void doCheck()}
+              loading={checking}
+              disabled={!online || settings.modelSourceMode === 'local' || updatingAll}
+            >
+              {!checking && <IconRefresh size={13} />}
+              {checking ? t('Checking for updates…') : t('Check for updates')}
+            </Button>
+          </div>
+        </div>
+
+        <div className="mt-3 grid gap-2">
+          {settings.modelSourceMode === 'local' ? (
+            <div className="callout text-[12.5px]">
+              <IconAlert size={15} />
+              <span>{t('Updates are disabled in Offline / local mode.')}</span>
+            </div>
+          ) : !online ? (
+            <div className="callout callout-warn text-[12.5px]" role="status">
+              <IconAlert size={15} />
+              <span>{t('Offline. Updates can be checked when a connection is available.')}</span>
+            </div>
+          ) : null}
+
+          {checkError && (
+            <div className="callout callout-bad text-[12.5px]" role="alert">
+              <IconAlert size={15} />
+              <span style={{ overflowWrap: 'anywhere' }}>
+                {t('Update check failed')}: {checkError}
+              </span>
+            </div>
+          )}
+
+          {transcriptionActive && (availableUpdates.length > 0 || updatingAll) && (
+            <div className="callout callout-warn text-[12.5px]" role="status">
+              <IconAlert size={15} />
+              <span>{t('An active transcription is using the models. Stop it before updating.')}</span>
+            </div>
+          )}
+
+          {updateCache && installed.length > 0 && availableUpdates.length === 0 && needsNewerApp.length === 0 && (
+            <div className="model-update-summary" role="status">
+              <span className="inline-flex items-center gap-1.5">
+                <IconCheck size={14} /> {t('All installed models match the latest upstream revision.')}
+              </span>
+            </div>
+          )}
+          {updateCache && availableUpdates.length > 0 && (
+            <div className="model-update-summary">
+              <span>{t('{n} compatible update(s) available.', { n: availableUpdates.length })}</span>
+            </div>
+          )}
+          {updateCache && needsNewerApp.length > 0 && (
+            <div className="callout callout-warn text-[12.5px]" role="status">
+              <IconAlert size={15} />
+              <span>
+                {t('{n} update(s) need a newer TinyASR runtime than this app includes and were not installed.', { n: needsNewerApp.length })}
+              </span>
+            </div>
+          )}
+        </div>
+      </section>
 
       <div className="mb-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <section className="card card-pad">
@@ -259,7 +534,7 @@ export function ModelsPage() {
             <div className="callout callout-warn mt-3 text-[12.5px]">
               <IconAlert size={15} />
               <span>
-                {t('Best-effort — the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.')}
+                {t('Best-effort storage: the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.')}
               </span>
             </div>
           )}
@@ -372,10 +647,15 @@ export function ModelsPage() {
               bundled={Boolean(bundled[m.id])}
               state={installing[m.id]}
               verifying={verifying === m.id}
+              update={updateStatuses.get(m.id)}
+              backup={backupIds.has(m.id)}
+              updateBlocked={transcriptionActive || !online}
               onInstall={() => void startInstall(m)}
               onCancel={() => cancelInstall(m.id)}
               onRemove={() => setUninstallTarget(m)}
               onVerify={() => void doVerify(m)}
+              onUpdate={() => void startUpdate(m)}
+              onRestore={() => void doRestore(m)}
               onImport={() => {
                 setImportTarget(m);
                 importRef.current?.click();
@@ -412,7 +692,7 @@ export function ModelsPage() {
       <ConfirmDialog
         open={Boolean(uninstallTarget)}
         title={t('Remove model?')}
-        body={`${uninstallTarget?.nameEn ?? ''} — ${t('It will need to be downloaded again before it can be used offline.')}`}
+        body={`${uninstallTarget?.nameEn ?? ''}: ${t('It will need to be downloaded again before it can be used offline.')}`}
         confirmLabel={t('Remove')}
         danger
         onCancel={() => setUninstallTarget(null)}
@@ -428,13 +708,18 @@ function ModelRow(props: {
   bundled: boolean;
   state: InstallState | undefined;
   verifying: boolean;
+  update?: ModelUpdateStatus;
+  backup: boolean;
+  updateBlocked: boolean;
   onInstall: () => void;
   onCancel: () => void;
   onRemove: () => void;
   onVerify: () => void;
+  onUpdate: () => void;
+  onRestore: () => void;
   onImport: () => void;
 }) {
-  const { model: m, installed, bundled, state, verifying } = props;
+  const { model: m, installed, bundled, state, verifying, update, backup } = props;
   const t = useT();
   const settings = useSettings();
   const progress = state?.progress ?? null;
@@ -443,7 +728,7 @@ function ModelRow(props: {
   const phaseText = !progress
     ? ''
     : progress.phase === 'download'
-      ? t('Downloading…') + (progress.sourceLabel ? ` — ${progress.sourceLabel}` : '')
+      ? t('Downloading…') + (progress.sourceLabel ? ` · ${progress.sourceLabel}` : '')
       : progress.phase === 'decompress'
         ? t('Unpacking…')
         : progress.phase === 'verify'
@@ -452,7 +737,13 @@ function ModelRow(props: {
             ? t('Saving to browser storage…')
             : t('Finishing…');
   return (
-    <div className="model-row" data-model-id={m.id} data-installed={installed ? 'true' : 'false'}>
+    <div
+      className="model-row"
+      data-model-id={m.id}
+      data-installed={installed ? 'true' : 'false'}
+      data-update-state={installed ? (update?.state ?? 'none') : 'none'}
+      data-has-backup={backup ? 'true' : 'false'}
+    >
       <div style={{ minWidth: 0 }}>
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="model-name">{m.nameEn}</span>
@@ -462,6 +753,9 @@ function ModelRow(props: {
               <IconCheck size={11} /> {t('Installed')}
             </span>
           )}
+          {installed && update?.state === 'update-available' && <span className="badge badge-accent">{t('Update available')}</span>}
+          {installed && update?.state === 'requires-app-update' && <span className="badge badge-warn">{t('Requires app update')}</span>}
+          {installed && update?.state === 'up-to-date' && <span className="badge badge-good">{t('Up to date')}</span>}
           {!installed && bundled && <span className="badge badge-accent">{t('Bundled preview')}</span>}
           {!installed && !bundled && m.featured > 0 && <span className="badge">{t('Featured')}</span>}
         </div>
@@ -469,12 +763,30 @@ function ModelRow(props: {
         <div className="model-meta">
           <span>{formatBytes(m.gzBytes)} {t('download')}</span>
           <span>{formatBytes(m.rawBytes)} {t('on disk')}</span>
-          <span className="mono" title={`SHA-256 ${m.sha256}`}>
-            sha256:{m.sha256.slice(0, 10)}…
+          <span className="mono" title={`SHA-256 ${installed?.sha256 ?? m.sha256}`}>
+            sha256:{(installed?.sha256 ?? m.sha256).slice(0, 10)}…
           </span>
           {installed && installed.sourceLabel && <span>{t('from')} {installed.sourceLabel}</span>}
+          {installed && update?.installedRevision && (
+            <span className="mono" title={update.installedRevision}>
+              {t('Installed revision {sha}', { sha: update.installedRevision.slice(0, 8) })}
+            </span>
+          )}
+          {installed && update && (update.state === 'update-available' || update.state === 'requires-app-update') && update.latestRevision && (
+            <span className="mono" title={update.latestGzSha256 ?? undefined}>
+              {t('Latest revision {sha}', { sha: update.latestRevision.slice(0, 8) })}
+              {update.latestGzBytes ? ` · ${formatBytes(update.latestGzBytes)}` : ''}
+            </span>
+          )}
           {m.note && <span>{m.note}</span>}
         </div>
+
+        {installed && update?.state === 'requires-app-update' && (
+          <div className="model-update-hint">
+            {t('This revision requires a newer TinyASR runtime than this app includes.')}
+            {update.requiredTzfVersion ? ` (TZF${update.requiredTzfVersion})` : ''}
+          </div>
+        )}
 
         {state?.error && (
           <div className="callout callout-bad mt-2 text-[12.5px]" role="alert">
@@ -502,22 +814,34 @@ function ModelRow(props: {
       </div>
 
       <div className="model-actions">
-        {installed ? (
+        {busy ? (
+          <Button size="sm" variant="secondary" onClick={props.onCancel}>
+            <IconX size={13} />
+            {t('Cancel')}
+          </Button>
+        ) : installed ? (
           <>
+            {update?.state === 'update-available' && (
+              <Button size="sm" variant="primary" onClick={props.onUpdate} disabled={props.updateBlocked}>
+                <IconDownload size={13} />
+                {t('Update')}
+              </Button>
+            )}
             <Button size="sm" variant="secondary" onClick={props.onVerify} loading={verifying}>
               <IconShield size={13} />
               {t('Verify')}
             </Button>
+            {backup && (
+              <Button size="sm" variant="ghost" onClick={props.onRestore} disabled={props.updateBlocked} title={t('Restore the previous version of this model')}>
+                <IconRefresh size={13} />
+                {t('Restore previous')}
+              </Button>
+            )}
             <Button size="sm" variant="ghost" onClick={props.onRemove}>
               <IconTrash size={13} />
               {t('Remove')}
             </Button>
           </>
-        ) : busy ? (
-          <Button size="sm" variant="secondary" onClick={props.onCancel}>
-            <IconX size={13} />
-            {t('Cancel')}
-          </Button>
         ) : (
           <>
             <Button size="sm" variant="primary" onClick={props.onInstall}>

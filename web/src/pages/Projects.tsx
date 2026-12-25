@@ -203,7 +203,7 @@ export function ProjectsPage() {
           <IconAlert size={15} />
           <span>
             {t(
-              'Best-effort — the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.',
+              'Best-effort storage: the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.',
             )}{' '}
             {usage.supported ? `${formatBytes(usage.usage)} / ${formatBytes(usage.quota)}` : ''}
           </span>
@@ -344,7 +344,7 @@ export function ProjectsPage() {
       <ConfirmDialog
         open={Boolean(deleteTarget)}
         title={t('Delete project?')}
-        body={`${deleteTarget?.name ?? ''} — ${t('This removes the transcript, subtitles and any stored media for this project. It cannot be undone.')}`}
+        body={`“${deleteTarget?.name ?? ''}”: ${t('This removes the transcript, subtitles and any stored media for this project. It cannot be undone.')}`}
         confirmLabel={t('Delete')}
         danger
         onCancel={() => setDeleteTarget(null)}

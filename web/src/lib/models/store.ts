@@ -23,6 +23,30 @@ export interface ModelMeta {
   installedAt: number;
   source: string;
   sourceLabel: string;
+  /** Hugging Face repo commit the installed content is known to match (when known). */
+  upstreamRevision?: string;
+  /** SHA-256 of the upstream `.tzf.gz` (Hugging Face LFS oid) the content was verified against, when known. */
+  upstreamGzSha256?: string;
+  /** Size in bytes of that upstream `.tzf.gz`. */
+  upstreamGzBytes?: number;
+  /** TZF container version detected in the uncompressed model bytes. */
+  tzfVersion?: number;
+  /** Last successful in-place update, when any. */
+  updatedAt?: number;
+  /** Upstream revision found incompatible with the bundled runtime (requires a newer app). */
+  incompatible?: { gzSha256: string; tzfVersion: number; revision: string } | null;
+}
+
+const STAGE_PREFIX = '__staging__:';
+const BACKUP_PREFIX = '__backup__:';
+const isInternalKey = (id: string): boolean => id.startsWith(STAGE_PREFIX) || id.startsWith(BACKUP_PREFIX);
+const stageKey = (id: string): string => STAGE_PREFIX + id;
+const backupKey = (id: string): string => BACKUP_PREFIX + id;
+
+interface BackupMetaRecord {
+  id: string;
+  meta: ModelMeta;
+  backedUpAt: number;
 }
 
 export interface ModelRecord extends ModelMeta {
@@ -83,7 +107,8 @@ function txDone(tx: IDBTransaction): Promise<void> {
 export async function listInstalledModels(): Promise<ModelMeta[]> {
   const db = await openDb();
   const tx = db.transaction(META_STORE, 'readonly');
-  return (await idbReq(tx.objectStore(META_STORE).getAll())) as ModelMeta[];
+  const rows = (await idbReq(tx.objectStore(META_STORE).getAll())) as Array<ModelMeta | BackupMetaRecord>;
+  return rows.filter((r): r is ModelMeta => !isInternalKey(r.id));
 }
 
 export async function getModelMeta(id: string): Promise<ModelMeta | null> {
@@ -108,7 +133,7 @@ export async function putModel(meta: ModelMeta, data: ArrayBuffer): Promise<void
   try {
     await txDone(tx);
   } catch (err) {
-    if (err instanceof DOMException && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED')) {
+    if (isQuotaError(err)) {
       throw new Error('Not enough browser storage for this model. Free some space in Projects, or clear unused models in Models.');
     }
     throw err;
@@ -122,25 +147,180 @@ export async function deleteModel(id: string): Promise<void> {
   const tx = db.transaction([META_STORE, BLOB_STORE], 'readwrite');
   tx.objectStore(META_STORE).delete(id);
   tx.objectStore(BLOB_STORE).delete(id);
+  tx.objectStore(META_STORE).delete(backupKey(id));
+  tx.objectStore(BLOB_STORE).delete(backupKey(id));
+  tx.objectStore(BLOB_STORE).delete(stageKey(id));
   await txDone(tx);
   emitChanged();
 }
 
-/** Verify stored bytes against the catalog checksum; remove the record and return false when corrupted. */
-export async function verifyInstalledModel(model: CatalogModel): Promise<boolean> {
+/** Patch a single installed model's metadata without touching its stored bytes. */
+export async function patchModelMeta(id: string, patch: Partial<ModelMeta>): Promise<ModelMeta | null> {
+  const db = await openDb();
+  const tx = db.transaction(META_STORE, 'readwrite');
+  const store = tx.objectStore(META_STORE);
+  const cur = (await idbReq(store.get(id))) as ModelMeta | undefined;
+  if (!cur) {
+    tx.abort();
+    return null;
+  }
+  const next: ModelMeta = { ...cur, ...patch, id: cur.id };
+  store.put(next);
+  await txDone(tx);
+  emitChanged();
+  return next;
+}
+
+// ---- Staged updates, atomic activation and rollback ------------------------------------------------------------
+// Updates are written to a reserved staging key first. Activation swaps meta + bytes in one IndexedDB transaction
+// while copying the previous working record to a reserved backup key, so a failed or interrupted update leaves the
+// installed model intact and a bad activation can be rolled back.
+
+/** Write validated update bytes to temporary (staging) storage. */
+const UPDATE_QUOTA_MESSAGE =
+  'Not enough browser storage for this model update. The installed model was kept. Free some space in Projects, or clear unused models in Models.';
+
+function isQuotaError(err: unknown): boolean {
+  return err instanceof DOMException && (err.name === 'QuotaExceededError' || err.name === 'NS_ERROR_DOM_QUOTA_REACHED');
+}
+
+export async function putStagedModel(id: string, data: ArrayBuffer): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(BLOB_STORE, 'readwrite');
+  tx.objectStore(BLOB_STORE).put({ id: stageKey(id), data });
+  try {
+    await txDone(tx);
+  } catch (err) {
+    if (isQuotaError(err)) throw new Error(UPDATE_QUOTA_MESSAGE);
+    throw err;
+  }
+}
+
+export async function getStagedModel(id: string): Promise<ArrayBuffer | null> {
+  const db = await openDb();
+  const tx = db.transaction(BLOB_STORE, 'readonly');
+  const rec = (await idbReq(tx.objectStore(BLOB_STORE).get(stageKey(id)))) as { id: string; data: ArrayBuffer } | undefined;
+  return rec?.data ?? null;
+}
+
+export async function clearStagedModel(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(BLOB_STORE, 'readwrite');
+  tx.objectStore(BLOB_STORE).delete(stageKey(id));
+  await txDone(tx);
+}
+
+/** Atomically replace an installed model with validated staged bytes, keeping the previous version as a backup. */
+export async function activateStagedModel(id: string, nextMeta: ModelMeta, nextData: ArrayBuffer): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([META_STORE, BLOB_STORE], 'readwrite');
+  const metas = tx.objectStore(META_STORE);
+  const blobs = tx.objectStore(BLOB_STORE);
+  try {
+    const oldMeta = (await idbReq(metas.get(id))) as ModelMeta | undefined;
+    const oldBlob = (await idbReq(blobs.get(id))) as { id: string; data: ArrayBuffer } | undefined;
+    if (oldMeta && oldBlob) {
+      metas.put({ id: backupKey(id), meta: oldMeta, backedUpAt: Date.now() } satisfies BackupMetaRecord);
+      blobs.put({ id: backupKey(id), data: oldBlob.data });
+    }
+    metas.put({ ...nextMeta, id });
+    blobs.put({ id, data: nextData });
+    blobs.delete(stageKey(id));
+    await txDone(tx);
+  } catch (err) {
+    try {
+      tx.abort();
+    } catch {
+      /* already aborted */
+    }
+    if (isQuotaError(err)) throw new Error(UPDATE_QUOTA_MESSAGE);
+    throw err;
+  }
+  emitChanged();
+}
+
+interface BackupBlobRecord {
+  id: string;
+  data: ArrayBuffer;
+}
+
+/** Metadata of the previous working version kept for rollback, or null. */
+export async function getBackupMeta(id: string): Promise<ModelMeta | null> {
+  const db = await openDb();
+  const tx = db.transaction(META_STORE, 'readonly');
+  const rec = (await idbReq(tx.objectStore(META_STORE).get(backupKey(id)))) as BackupMetaRecord | undefined;
+  return rec?.meta ?? null;
+}
+
+/** All models that currently have a previous version stored for rollback. */
+export async function listBackupMetas(): Promise<ModelMeta[]> {
+  const db = await openDb();
+  const tx = db.transaction(META_STORE, 'readonly');
+  const rows = (await idbReq(tx.objectStore(META_STORE).getAll())) as Array<ModelMeta | BackupMetaRecord>;
+  return rows.filter((r): r is BackupMetaRecord => r.id.startsWith(BACKUP_PREFIX)).map((r) => r.meta);
+}
+
+/** Restore the previous working version of a model (rollback) and remove the backup. */
+export async function rollbackModel(id: string): Promise<ModelMeta> {
+  const db = await openDb();
+  const tx = db.transaction([META_STORE, BLOB_STORE], 'readwrite');
+  const metas = tx.objectStore(META_STORE);
+  const blobs = tx.objectStore(BLOB_STORE);
+  const rec = (await idbReq(metas.get(backupKey(id)))) as BackupMetaRecord | undefined;
+  const blob = (await idbReq(blobs.get(backupKey(id)))) as BackupBlobRecord | undefined;
+  if (!rec || !blob) {
+    tx.abort();
+    throw new Error('No previous version is stored for this model.');
+  }
+  metas.put({ ...rec.meta, id });
+  blobs.put({ id, data: blob.data });
+  metas.delete(backupKey(id));
+  blobs.delete(backupKey(id));
+  await txDone(tx);
+  emitChanged();
+  return rec.meta;
+}
+
+/** Remove the stored backup copy (the current version is kept as the working model). */
+export async function discardBackup(id: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction([META_STORE, BLOB_STORE], 'readwrite');
+  const had = (await idbReq(tx.objectStore(META_STORE).get(backupKey(id)))) !== undefined;
+  tx.objectStore(META_STORE).delete(backupKey(id));
+  tx.objectStore(BLOB_STORE).delete(backupKey(id));
+  await txDone(tx);
+  if (had) emitChanged();
+}
+
+export type VerifyState = 'ok' | 'removed' | 'restored' | 'missing';
+
+/**
+ * Verify stored bytes against the checksum recorded at install/update time (the catalog pin for pinned packs, the
+ * verified upstream hash for updated packs). A corrupt pack is removed; when a previous working version exists it is
+ * restored instead.
+ */
+export async function verifyInstalledModelState(model: CatalogModel): Promise<VerifyState> {
+  const meta = await getModelMeta(model.id);
   const data = await getModelData(model.id);
-  if (!data) return false;
-  if (data.byteLength !== model.rawBytes) {
-    await deleteModel(model.id);
-    return false;
+  if (!meta || !data) return 'missing';
+  const expectedBytes = meta.rawBytes;
+  const expectedSha = meta.sha256;
+  let ok = data.byteLength === expectedBytes;
+  if (ok) ok = (await sha256Hex(data)) === expectedSha;
+  if (ok) return 'ok';
+  const backup = await getBackupMeta(model.id);
+  if (backup) {
+    await rollbackModel(model.id);
+    return 'restored';
   }
-  const actual = await sha256Hex(data);
-  // Re-hash over the whole buffer to be sure (sha256Hex hashes the full ArrayBuffer).
-  if (actual !== model.sha256) {
-    await deleteModel(model.id);
-    return false;
-  }
-  return true;
+  await deleteModel(model.id);
+  return 'removed';
+}
+
+/** Verify stored bytes against the recorded checksum; remove the record and return false when corrupted. */
+export async function verifyInstalledModel(model: CatalogModel): Promise<boolean> {
+  const state = await verifyInstalledModelState(model);
+  return state === 'ok' || state === 'restored';
 }
 
 // ---- storage estimates ------------------------------------------------------------------------------------------
@@ -179,19 +359,31 @@ export async function requestPersistentStorage(): Promise<boolean> {
   }
 }
 
-/** Throw a friendly error when the estimated free space is not enough for a download of `incomingBytes`. */
-export async function assertSpaceFor(incomingBytes: number): Promise<void> {
+async function assertSpace(factor: number, incomingBytes: number): Promise<void> {
   const est = await estimateStorage();
   if (!est.supported || !est.quota) return;
   const free = est.quota - est.usage;
-  // Budget: compressed download (~gzBytes) plus uncompressed storage; conservative 1.25x of uncompressed.
-  const need = Math.ceil(incomingBytes * 1.25);
+  const need = Math.ceil(incomingBytes * factor);
   if (free < need) {
     throw new Error(
       `Not enough storage: about ${(need / 1e6).toFixed(0)} MB is needed but only ${(Math.max(0, free) / 1e6).toFixed(0)} MB is free. ` +
         'Delete unused models or projects, or free disk space, then try again.',
     );
   }
+}
+
+/** Throw a friendly error when the estimated free space is not enough for a download of `incomingBytes`. */
+export async function assertSpaceFor(incomingBytes: number): Promise<void> {
+  // Budget: compressed download (~gzBytes) plus uncompressed storage; conservative 1.25x of uncompressed.
+  await assertSpace(1.25, incomingBytes);
+}
+
+/**
+ * Space needed before staging an update: the staged uncompressed pack and the backup of the previous working copy
+ * both exist at peak (the previous copy is already counted in current usage), so ask for 2.5x the pack size.
+ */
+export async function assertSpaceForUpdate(incomingBytes: number): Promise<void> {
+  await assertSpace(2.5, incomingBytes);
 }
 
 // ---- sources & download ----------------------------------------------------------------------------------------
@@ -331,6 +523,7 @@ export async function installModel(
         installedAt: Date.now(),
         source: source.url,
         sourceLabel: source.label,
+        upstreamRevision: UPSTREAM.hfRevision,
       };
       onProgress({ ...base, phase: 'store', loaded: model.rawBytes, total: model.rawBytes });
       await putModel(meta, raw);
@@ -359,6 +552,7 @@ export async function installModelFromFile(model: CatalogModel, file: Blob): Pro
     installedAt: Date.now(),
     source: 'local-file',
     sourceLabel: 'local file',
+    upstreamRevision: UPSTREAM.hfRevision,
   };
   await putModel(meta, raw);
   return { meta, sourceLabel: 'local file' };

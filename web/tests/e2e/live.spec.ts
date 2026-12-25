@@ -15,6 +15,7 @@ test('live mic, manual Persian: partial text streams, pause/resume, stop runs th
   await expect(page.getByRole('heading', { name: 'Live microphone' })).toBeVisible();
   const stage = page.locator('.live-stage');
   await expect(stage.locator('.badge').first()).toHaveText('Ready');
+  await expect(stage).toHaveAttribute('data-state', 'idle');
 
   // Language starts on auto-detect; switch to Manual and keep the Persian-first default selection.
   await expect(page.locator('[role="group"][aria-label="Listening language"]').getByRole('button', { name: 'Auto-detect language', exact: true })).toHaveAttribute('aria-pressed', 'true');
@@ -23,9 +24,10 @@ test('live mic, manual Persian: partial text streams, pause/resume, stop runs th
   await expect(page.getByRole('switch', { name: 'Second pass when I stop (better accuracy)', exact: true })).toHaveAttribute('aria-checked', 'true');
   await expect(page.locator('aside[aria-label="Transcription options"]')).toContainText('Model: Persian');
 
-  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('button', { name: 'Start recording', exact: true }).click();
   // First use prepares the bundled Persian pack, then the microphone opens and streaming begins.
   await expect(stage).toContainText(/Listening/, { timeout: 120_000 });
+  await expect(stage).toHaveAttribute('data-state', 'listening');
 
   // Partial text appears while recording (the placeholder is replaced by live words).
   const liveText = page.locator('.live-text');
@@ -45,12 +47,14 @@ test('live mic, manual Persian: partial text streams, pause/resume, stop runs th
   // Pause: state changes, the partial text stays on screen, the input level falls to zero.
   await stage.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect(stage.locator('.badge').first()).toHaveText('Paused');
+  await expect(stage).toHaveAttribute('data-state', 'paused');
   const pausedText = looseText(await liveText.innerText());
   expect(pausedText).toContain(opening);
   await expect.poll(async () => Number(await page.locator('.level-meter').getAttribute('aria-valuenow')), { timeout: 10_000 }).toBe(0);
   // Resuming continues the same recording.
   await stage.getByRole('button', { name: 'Resume', exact: true }).click();
   await expect(stage).toContainText(/Listening/);
+  await expect(stage).toHaveAttribute('data-state', 'listening');
   await expect.poll(async () => looseText(await liveText.innerText()), { timeout: 30_000 }).toContain(opening);
 
   // Give the looped fake microphone a few more seconds so most of the sentence is spoken, then stop.
@@ -90,14 +94,14 @@ test('live mic, manual Persian: partial text streams, pause/resume, stop runs th
 
   // Open the saved transcript: a real Studio project with the same text and a recording source.
   await openBtn.click();
-  await expect(page.locator('.project-title-input')).toHaveValue(/^Live recording — \d{4}-\d{2}-\d{2} \d{2}-\d{2}$/);
+  await expect(page.locator('.project-title-input')).toHaveValue(/^Live recording \d{4}-\d{2}-\d{2} \d{2}-\d{2}$/);
   const projectId = decodeURIComponent(/project\/([^/?#]+)/.exec(page.url())?.[1] ?? '');
   expect(projectId).toMatch(/^prj/);
   const segs = await page.locator('.segment-row textarea.segment-text').evaluateAll((els) => els.map((el) => (el as HTMLTextAreaElement).value));
   expect(segs.length).toBeGreaterThanOrEqual(1);
   for (const chunk of ['دانشمندان', 'انفجار', 'برخورد', 'گسترده']) expect(looseText(segs.join(' '))).toContain(chunk);
   const details = page.locator('section[aria-labelledby="proj-info-title"]');
-  await expect(details).toContainText(/Source\s*Live recording — \d{4}-\d{2}-\d{2} \d{2}-\d{2}\.wav/);
+  await expect(details).toContainText(/Source\s*Live recording \d{4}-\d{2}-\d{2} \d{2}-\d{2}\.wav/);
   await expect(details).toContainText('ContainerWAV');
   await expect(details).toContainText('Persian · Manual');
   await expect(details).toContainText('Stored on this device');
@@ -114,7 +118,7 @@ test('live mic, manual Persian: partial text streams, pause/resume, stop runs th
   // Exactly one project was saved for the one recording.
   await page.goto('/#/projects', { waitUntil: 'load' });
   await expect(page.locator('.project-card')).toHaveCount(1);
-  await expect(page.locator('.project-card')).toContainText('Live recording —');
+  await expect(page.locator('.project-card')).toContainText('Live recording ');
 });
 
 test('live mic, auto language detection: TinyLID confirms Persian, partial text streams, discard asks first and saves nothing', async ({ page }) => {
@@ -126,7 +130,7 @@ test('live mic, auto language detection: TinyLID confirms Persian, partial text 
   // Turn the second pass off (not needed when discarding, and it keeps the test short).
   await setSwitch(page, 'Second pass when I stop (better accuracy)', false);
 
-  await page.getByRole('button', { name: 'Start', exact: true }).click();
+  await page.getByRole('button', { name: 'Start recording', exact: true }).click();
   await expect(stage).toContainText(/Listening/, { timeout: 120_000 });
 
   // TinyLID hears Persian in the speech and the badge shows the guess with its confidence.

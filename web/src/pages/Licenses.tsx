@@ -58,7 +58,7 @@ export function LicensesPage() {
         <section>
           <h2 className="text-base font-semibold">{t('Speech engine & runtime')}</h2>
           <p className="mt-2 text-sm" style={{ color: 'var(--ink-2)', lineHeight: 1.7 }}>
-            TinyASR — {t('Copyright the TinyASR authors (dkaraush / Telegram).')}{' '}
+            TinyASR: {t('Copyright the TinyASR authors (dkaraush / Telegram).')}{' '}
             <a href={UPSTREAM.repo} target="_blank" rel="noreferrer" className="underline inline-flex items-center gap-1">
               {UPSTREAM.repo.replace('https://', '')} <IconExternal size={12} />
             </a>{' '}

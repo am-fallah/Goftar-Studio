@@ -402,7 +402,7 @@ class BatchController {
             progress: 0.22 + 0.08 * frac,
             detail:
               mp.phase === 'download'
-                ? `${formatBytes(mp.loaded)} / ${formatBytes(mp.total)} — ${mp.sourceLabel}`
+                ? `${formatBytes(mp.loaded)} / ${formatBytes(mp.total)} · ${mp.sourceLabel}`
                 : mp.phase === 'done'
                   ? 'Installed'
                   : 'Verifying and storing',
@@ -526,7 +526,7 @@ class BatchController {
         this.update(jobId, {
           status: 'cancelled',
           stage: 'queued',
-          detail: partial ? 'Cancelled — partial transcript saved to Projects' : 'Cancelled',
+          detail: partial ? 'Cancelled: partial transcript saved to Projects.' : 'Cancelled',
           finishedAt: Date.now(),
           etaSec: null,
           project: partial,

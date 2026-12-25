@@ -216,7 +216,7 @@ export function CueEditor({ project, onChange, activeTime, onSeek }: CueEditorPr
                       style={{ width: 92 }}
                       defaultValue={formatTimestamp(cue.start, '.')}
                       key={`s-${cue.id}-${cue.start}`}
-                      aria-label={`${t('Cue {n}: {a} to {b}', { n: i + 1, a: formatTimestamp(cue.start, '.'), b: formatTimestamp(cue.end, '.') })} — ${t('Start')}`}
+                      aria-label={`${t('Cue {n}: {a} to {b}', { n: i + 1, a: formatTimestamp(cue.start, '.'), b: formatTimestamp(cue.end, '.') })}, ${t('Start')}`}
                       onBlur={(e) => {
                         const v = parseTimestamp(e.target.value);
                         if (v === null) e.target.value = formatTimestamp(cue.start, '.');
@@ -236,7 +236,7 @@ export function CueEditor({ project, onChange, activeTime, onSeek }: CueEditorPr
                       style={{ width: 92 }}
                       defaultValue={formatTimestamp(cue.end, '.')}
                       key={`e-${cue.id}-${cue.end}`}
-                      aria-label={`${t('End')} — ${t('Cue {n}: {a} to {b}', { n: i + 1, a: formatTimestamp(cue.start, '.'), b: formatTimestamp(cue.end, '.') })}`}
+                      aria-label={`${t('End')}: ${t('Cue {n}: {a} to {b}', { n: i + 1, a: formatTimestamp(cue.start, '.'), b: formatTimestamp(cue.end, '.') })}`}
                       onBlur={(e) => {
                         const v = parseTimestamp(e.target.value);
                         if (v === null) e.target.value = formatTimestamp(cue.end, '.');

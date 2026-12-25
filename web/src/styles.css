@@ -10,7 +10,8 @@
      Borders #29292D · Primary text #F4F4F5 · Secondary #9999A2 · Accent #5E9BFF
    - Light is an independent neutral scale (cool paper), not an inversion.
    - Red is reserved for recording and destructive actions; status colours stay
-     semantic across both themes. No gradients, no glow, no glassmorphism.
+     semantic across both themes. No gradients outside the Live recording stage,
+   no glow, no glassmorphism.
    ========================================================================== */
 
 /* ---------- Design tokens ---------- */
@@ -410,55 +411,21 @@
     gap: 10px;
     padding-top: 10px;
   }
-  .privacy-pill {
-    display: flex;
-    align-items: flex-start;
-    gap: 9px;
-    padding: 10px;
-    border-radius: 10px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    font-size: 11.5px;
-    line-height: 1.55;
-    color: var(--muted);
-  }
-  .privacy-pill-icon {
-    width: 24px;
-    height: 24px;
-    border-radius: 7px;
-    display: grid;
-    place-items: center;
-    flex: none;
-    background: var(--good-soft);
-    color: var(--good);
-    margin-top: 1px;
-  }
-  .privacy-pill strong {
-    display: block;
-    color: var(--ink);
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1.4;
-    margin-bottom: 1px;
-  }
-  .privacy-pill a {
-    color: var(--accent);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    text-decoration-thickness: 1px;
-  }
-  .privacy-pill a:hover {
-    text-decoration-thickness: 2px;
-  }
   .sidebar-meta {
     display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
     padding: 0 8px;
     font-size: 11px;
+    line-height: 1.45;
     color: var(--faint);
     font-variant-numeric: tabular-nums;
+  }
+  .sidebar-meta-links {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
   }
   .sidebar-meta a:hover {
     color: var(--ink-2);
@@ -647,13 +614,14 @@
     background: var(--danger-bg-hover);
   }
   .btn-record {
-    background: var(--rec);
-    color: #fff;
+    background: var(--accent);
+    color: var(--accent-ink);
     border-color: transparent;
-    border-radius: 999px;
+    border-radius: 11px;
+    box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--accent) 72%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   }
   .btn-record:hover:not(:disabled) {
-    background: var(--rec-hover);
+    background: var(--accent-hover);
   }
   .btn-lg {
     height: 40px;
@@ -704,6 +672,11 @@
   .input::placeholder,
   .textarea::placeholder {
     color: var(--faint);
+  }
+  .input::placeholder {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .input:hover,
   .select:hover,
@@ -1580,7 +1553,7 @@
     margin-top: 14px;
   }
 
-  /* ---- Live microphone (Voice Memos-inspired stage) ---- */
+  /* ---- Live microphone (recording stage) ---- */
   .live-layout {
     display: grid;
     grid-template-columns: minmax(0, 1fr) 304px;
@@ -1593,14 +1566,28 @@
     min-width: 0;
   }
   .live-stage {
+    position: relative;
     display: grid;
-    gap: 16px;
+    gap: 18px;
     min-width: 0;
-    padding: 20px 22px 22px;
-    border-radius: 14px;
-    background: var(--surface);
+    padding: 24px 24px 22px;
+    border-radius: 20px;
+    background:
+      radial-gradient(680px 280px at 50% -18%, color-mix(in srgb, var(--accent) 14%, transparent), transparent 72%),
+      var(--surface);
     border: 1px solid var(--line);
     box-shadow: var(--shadow-sm);
+    overflow: hidden;
+    transition: border-color 0.2s ease;
+  }
+  .live-stage.is-live {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+  }
+  .live-stage.is-paused {
+    border-color: color-mix(in srgb, var(--warn) 34%, var(--line));
+  }
+  .live-stage.is-processing {
+    border-color: color-mix(in srgb, var(--accent) 26%, var(--line));
   }
   .live-stage-head {
     display: flex;
@@ -1616,43 +1603,54 @@
     gap: 6px;
     min-width: 0;
   }
-  .waveform-well {
-    display: flex;
-    align-items: center;
-    min-width: 0;
-    min-height: 92px;
-    padding: 12px 16px;
-    border-radius: 10px;
-    background: var(--field);
-    border: 1px solid var(--line);
-    overflow: hidden;
-    transition: border-color 0.18s, background 0.18s;
-  }
-  .waveform-well.is-live {
-    border-color: color-mix(in srgb, var(--accent) 46%, var(--line));
-    background: color-mix(in srgb, var(--accent-soft) 26%, var(--field));
-  }
   .waveform {
     display: flex;
     align-items: center;
     gap: 3px;
-    height: 64px;
+    height: 72px;
     width: 100%;
     min-width: 0;
+    padding: 0 2px;
     overflow: hidden;
+    transition: opacity 0.24s ease;
   }
   .waveform span {
     flex: 1;
-    min-width: 1px;
-    max-width: 6px;
+    min-width: 2px;
+    max-width: 7px;
     min-height: 3px;
     border-radius: 99px;
     background: var(--accent);
-    transition: height 0.08s linear;
+    transition: height 0.09s linear, opacity 0.24s ease;
+    will-change: height;
+  }
+  .waveform[data-state='idle'] span,
+  .waveform[data-state='error'] span {
+    background: color-mix(in srgb, var(--accent) 52%, var(--line-strong));
+  }
+  .waveform[data-state='paused'] span,
+  .waveform[data-state='stopping'] span,
+  .waveform[data-state='refining'] span {
+    opacity: 0.5;
+  }
+  .waveform[data-state='paused'] span {
+    background: color-mix(in srgb, var(--warn) 55%, var(--accent));
+  }
+  .live-stage.is-processing .waveform {
+    animation: waveformBreathe 1.7s ease-in-out infinite;
+  }
+  @keyframes waveformBreathe {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 0.9;
+    }
   }
   .rec-dot {
-    width: 9px;
-    height: 9px;
+    width: 10px;
+    height: 10px;
     border-radius: 99px;
     background: var(--rec);
     animation: recPulse 1.6s infinite;
@@ -1671,17 +1669,29 @@
   }
   .timer {
     font-variant-numeric: tabular-nums;
-    font-size: 32px;
-    font-weight: 650;
-    letter-spacing: -0.03em;
+    font-size: 30px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
     line-height: 1;
     color: var(--ink);
+  }
+  html[dir='rtl'] .timer {
+    letter-spacing: 0;
   }
   .live-level {
     min-width: 0;
   }
+  .live-level-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 7px;
+    font-size: 12px;
+    color: var(--muted);
+  }
   .level-meter {
-    height: 5px;
+    height: 8px;
     border-radius: 999px;
     background: var(--surface-3);
     overflow: hidden;
@@ -1689,8 +1699,11 @@
   .level-meter > div {
     height: 100%;
     border-radius: 999px;
-    background: var(--accent);
-    transition: width 0.08s linear;
+    background: linear-gradient(90deg, var(--good), var(--accent) 62%, var(--warn) 86%, var(--bad));
+    transition: width 0.09s linear;
+  }
+  html[dir='rtl'] .level-meter > div {
+    background: linear-gradient(270deg, var(--good), var(--accent) 62%, var(--warn) 86%, var(--bad));
   }
   .live-controls {
     display: flex;
@@ -1699,29 +1712,29 @@
     gap: 8px;
   }
   .live-controls .btn-lg {
-    height: 42px;
-    padding: 0 18px;
-    border-radius: 999px;
-    font-size: 13.5px;
+    height: 44px;
+    padding: 0 20px;
+    border-radius: 11px;
+    font-size: 14px;
   }
   .live-controls .btn-record.btn-lg {
     padding: 0 24px;
     gap: 8px;
   }
   .live-text {
-    font-size: 17px;
-    line-height: 1.9;
+    font-size: 18px;
+    line-height: 1.85;
     min-height: 190px;
-    padding: 16px 18px;
-    border-radius: 12px;
-    background: var(--field);
+    padding: 18px 20px;
+    border-radius: 14px;
+    background: var(--surface);
     border: 1px solid var(--line);
     color: var(--ink);
     overflow-wrap: anywhere;
   }
   html[dir='rtl'] .live-text {
-    font-size: 17.5px;
-    line-height: 2.05;
+    font-size: 18px;
+    line-height: 2;
   }
   .live-text .open {
     color: var(--muted);
@@ -2310,6 +2323,28 @@
     justify-content: flex-end;
     gap: 6px;
   }
+  .model-updates .card-title {
+    padding: 0;
+  }
+  .model-update-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+  .model-update-summary {
+    font-size: 12.5px;
+    color: var(--ink-2);
+    line-height: 1.55;
+  }
+  .model-update-hint {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--warn);
+    line-height: 1.55;
+  }
   .mono {
     font-family: var(--font-mono);
     font-size: 0.92em;
@@ -2676,19 +2711,20 @@
     padding: 16px;
   }
   .live-stage {
-    padding: 16px 14px 18px;
+    padding: 18px 16px 18px;
     gap: 14px;
-  }
-  .waveform-well {
-    padding: 10px 10px;
-    min-height: 80px;
+    border-radius: 16px;
   }
   .waveform {
     gap: 2px;
     height: 56px;
   }
+  .waveform span {
+    min-width: 1px;
+    max-width: 5px;
+  }
   .timer {
-    font-size: 28px;
+    font-size: 26px;
   }
   .live-text {
     font-size: 16px;

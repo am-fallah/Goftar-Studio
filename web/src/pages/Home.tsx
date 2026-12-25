@@ -74,7 +74,7 @@ export function HomePage() {
           </h1>
           <p className="lead">
             {t(
-              "Goftar Studio runs Telegram's TinyASR speech engine locally with WebAssembly. Your audio, video and transcripts never touch a server — there is no server.",
+              "Goftar Studio runs Telegram's TinyASR speech engine locally with WebAssembly. Audio, video and transcripts stay in this browser; there is no server.",
             )}
           </p>
         </div>
@@ -82,10 +82,12 @@ export function HomePage() {
           <span className="badge badge-accent">
             <IconCube size={12} /> TinyASR · WebAssembly
           </span>
-          <span className="badge">
-            <span className="dot" style={{ color: online ? 'var(--good)' : 'var(--warn)' }} />
-            {online ? t('100% on-device') : t('Offline')}
-          </span>
+          {!online && (
+            <span className="badge badge-warn">
+              <span className="dot" />
+              {t('Offline')}
+            </span>
+          )}
         </div>
       </header>
 
@@ -240,7 +242,7 @@ export function HomePage() {
               <div className="status-note">
                 <div className="callout callout-warn text-[12.5px]">
                   <IconAlert size={15} />
-                  <span>{t('Best-effort — the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.')}</span>
+                  <span>{t('Best-effort storage: the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.')}</span>
                 </div>
               </div>
             )}

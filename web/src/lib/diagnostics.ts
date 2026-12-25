@@ -145,7 +145,7 @@ export async function detectCapabilities(): Promise<Capabilities> {
 export function formatDiagnosticsReport(extra: { engine?: string; appVersion: string; upstreamCommit: string; caps: Capabilities | null }): string {
   const c = extra.caps;
   const lines: string[] = [];
-  lines.push(`Goftar Studio ${extra.appVersion} — diagnostics report`);
+  lines.push(`Goftar Studio ${extra.appVersion} diagnostics report`);
   lines.push(`Generated: ${new Date().toISOString()}`);
   lines.push(`Upstream: dkaraush/tinyasr @ ${extra.upstreamCommit}`);
   lines.push(`User agent: ${c?.userAgent ?? navigator.userAgent}`);
