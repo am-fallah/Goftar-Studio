@@ -1,0 +1,369 @@
+// goftar-bench: command line harness for the native TinyASR engine and shared GoftarKit layers.
+// Subcommands: run, live, lid, decode, store, export. Output is JSON on stdout for reproducible records.
+import Foundation
+import GoftarKit
+import CTinyASR
+import AVFoundation
+import Darwin
+
+func nowMs() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000.0 }
+
+func peakRSSBytes() -> UInt64 {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    return UInt64(usage.ru_maxrss)
+}
+
+func cpuSeconds() -> Double {
+    var usage = rusage()
+    getrusage(RUSAGE_SELF, &usage)
+    return Double(usage.ru_utime.tv_sec) + Double(usage.ru_utime.tv_usec) / 1e6 + Double(usage.ru_stime.tv_sec) + Double(usage.ru_stime.tv_usec) / 1e6
+}
+
+func jsonPrint(_ object: Any) {
+    let data = try! JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+    FileHandle.standardOutput.write(data)
+    FileHandle.standardOutput.write(Data("\n".utf8))
+}
+
+func arg(_ args: [String], _ name: String) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    return args[i + 1]
+}
+func hasFlag(_ args: [String], _ name: String) -> Bool { args.contains(name) }
+func intArg(_ args: [String], _ name: String, _ def: Int) -> Int { arg(args, name).flatMap { Int($0) } ?? def }
+
+func perfCoreCount() -> UInt32 {
+    var value: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    if sysctlbyname("hw.perflevel0.physicalcpu", &value, &size, nil, 0) == 0, value > 0 { return UInt32(value) }
+    return UInt32(max(1, ProcessInfo.processInfo.activeProcessorCount))
+}
+
+@main
+struct GoftarBench {
+    static func main() async {
+        let args = CommandLine.arguments
+        guard args.count >= 2 else {
+            fputs("usage: goftar-bench <run|live|lid|decode|store|export> [options]\n", stderr)
+            exit(2)
+        }
+        do {
+            switch args[1] {
+            case "run": try runFile(args)
+            case "live": try await runLive(args)
+            case "lid": try runLID(args)
+            case "decode": try await runDecode(args)
+            case "store": try await runStore(args)
+            case "export": try runExport(args)
+            default:
+                fputs("unknown subcommand: \(args[1])\n", stderr); exit(2)
+            }
+        } catch {
+            fputs("goftar-bench: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+    }
+
+    // MARK: run (file transcription with optional cancellation)
+
+    static func runFile(_ args: [String]) throws {
+        guard let asr = arg(args, "--asr"), let vad = arg(args, "--vad"), let wavPath = arg(args, "--wav"), let lang = arg(args, "--lang") else {
+            fputs("run: --asr <tzf> --vad <onnx> --wav <wav> --lang <code> [--para <tpar>] [--beam N] [--threads N] [--hints text] [--cancel-after-ms N]\n", stderr); exit(2)
+        }
+        let para = arg(args, "--para")
+        let beam = UInt32(intArg(args, "--beam", 2))
+        let threads = UInt32(intArg(args, "--threads", Int(perfCoreCount())))
+        let hints = arg(args, "--hints")
+        let cancelAfter = arg(args, "--cancel-after-ms").flatMap { Double($0) }
+        let wav = try WAVFile.read(url: URL(fileURLWithPath: wavPath))
+
+        let tLoad0 = nowMs()
+        let model = try TinyASRModel(asrPath: asr, vadPath: vad, paraPath: para, threads: max(1, threads), useGCD: true)
+        let loadMs = nowMs() - tLoad0
+
+        final class CancelState: @unchecked Sendable { var cancelled = false; var triggerMs: Double = 0; let lock = NSLock() }
+        let cancelState = CancelState()
+        // Only create the timer source when a cancellation is actually scheduled: releasing a never-resumed
+        // dispatch source traps in libdispatch.
+        var timer: DispatchSourceTimer?
+        if let after = cancelAfter {
+            let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
+            t.schedule(deadline: .now() + .milliseconds(Int(after)))
+            t.setEventHandler { cancelState.lock.lock(); cancelState.cancelled = true; cancelState.triggerMs = nowMs(); cancelState.lock.unlock() }
+            t.resume()
+            timer = t
+        }
+        defer { timer?.cancel() }
+
+        let cpu0 = cpuSeconds(); let rssBefore = peakRSSBytes()
+        let t0 = nowMs()
+        let file = try TinyFileSession(model: model, lang: lang, beam: beam, hints: hints)
+        var words: [AsrWord] = []
+        var piecesCount = 0
+        var firstMs: Double? = nil
+        var offset = 0
+        var cancelled = false
+        let chunk = 80_000
+        let totalSamples = wav.samples.count
+        while offset < totalSamples {
+            cancelState.lock.lock(); let stop = cancelState.cancelled; cancelState.lock.unlock()
+            if stop { cancelled = true; break }
+            let end = min(offset + chunk, totalSamples)
+            let pieces = file.push(Array(wav.samples[offset..<end]))
+            if !pieces.isEmpty {
+                if firstMs == nil { firstMs = nowMs() - t0 }
+                piecesCount += pieces.count
+                for p in pieces { words.append(contentsOf: p) }
+            }
+            offset = end
+        }
+        cancelState.lock.lock(); let wasCancelled = cancelState.cancelled; let trigger = cancelState.triggerMs; cancelState.lock.unlock()
+        if wasCancelled { cancelled = true }
+        if !cancelled {
+            let tail = file.finish()
+            if !tail.isEmpty, firstMs == nil { firstMs = nowMs() - t0 }
+            for p in tail { words.append(contentsOf: p); piecesCount += 1 }
+        }
+        let endMs = nowMs()
+        file.free()
+        let ms = endMs - t0
+        let cpu = cpuSeconds() - cpu0
+        let dur = Double(totalSamples) / 16_000.0
+        let wallSec = ms / 1000.0
+        let segments = cancelled ? [] : segmentsFromWords(words)
+        let text = segments.map { $0.text }.joined(separator: "\n\n")
+        let outWords: [Word] = cancelled ? words.map { Word(text: $0.text, start: $0.start, end: $0.end, join: $0.join) } : segments.flatMap { $0.words }
+        let wordList = outWords.map { w -> [String: Any] in
+            var d: [String: Any] = ["text": w.text, "start": w.start, "end": w.end]
+            if w.join == true { d["join"] = true }
+            return d
+        }
+        var out: [String: Any] = [
+            "apiVersion": Int(tinyASRLibraryVersion()),
+            "languages": model.languages,
+            "chunkMs": Int(model.chunkMs),
+            "paraError": model.paraError ?? NSNull(),
+            "audioSec": dur,
+            "totalSamples": totalSamples,
+            "threads": Int(max(1, threads)),
+            "beam": Int(beam),
+            "loadMs": loadMs,
+            "ms": ms,
+            "rtf": wallSec / dur,
+            "firstResultMs": firstMs ?? NSNull(),
+            "words": wordList.count,
+            "segments": segments.count,
+            "pieces": piecesCount,
+            "text": text,
+            "segmentsText": cancelled ? [] : segments.map { ["start": $0.start, "end": $0.end, "text": $0.text] as [String: Any] },
+            "wordTimings": wordList,
+            "cancelled": cancelled,
+            "cancelLatencyMs": cancelled ? max(0, endMs - trigger) : NSNull(),
+            "cpuSeconds": cpu,
+            "cpuUtilization": wallSec > 0 ? cpu / wallSec : 0,
+            "peakRSSMB": Double(max(rssBefore, peakRSSBytes())) / 1_048_576.0,
+            "footprintMB": Double(SystemInfo.peakFootprintBytes()) / 1_048_576.0,
+            "physicalCores": SystemInfo.physicalCores,
+            "performanceCores": Int(perfCoreCount())
+        ]
+        out["model"] = URL(fileURLWithPath: asr).lastPathComponent
+        jsonPrint(out)
+    }
+
+    // MARK: live (streaming session fed from a WAV)
+
+    static func runLive(_ args: [String]) async throws {
+        guard let asr = arg(args, "--asr"), let vad = arg(args, "--vad"), let wavPath = arg(args, "--wav"), let lang = arg(args, "--lang") else {
+            fputs("live: --asr <tzf> --vad <onnx> --wav <wav> --lang <code> [--para <tpar>] [--beam N] [--threads N] [--low-cpu] [--realtime]\n", stderr); exit(2)
+        }
+        let beam = UInt32(intArg(args, "--beam", 2))
+        let threads = UInt32(intArg(args, "--threads", Int(perfCoreCount())))
+        let wav = try WAVFile.read(url: URL(fileURLWithPath: wavPath))
+        let tLoad = nowMs()
+        let model = try TinyASRModel(asrPath: asr, vadPath: vad, paraPath: arg(args, "--para"), threads: max(1, threads), useGCD: true)
+        let loadMs = nowMs() - tLoad
+        let t0 = nowMs()
+        let session = try TinyLiveSession(model: model, lang: lang, beam: beam, lowCpu: hasFlag(args, "--low-cpu"))
+        let realtime = hasFlag(args, "--realtime")
+        var committed: [AsrWord] = []
+        var partial: [AsrWord] = []
+        var eventCount = 0; var commits = 0; var replaces = 0; var eous = 0; var partialEvents = 0; var eouHigh = 0
+        var firstMs: Double? = nil
+        var offset = 0
+        let chunk = 1600
+        while offset < wav.samples.count {
+            let end = min(offset + chunk, wav.samples.count)
+            let events = session.push(Array(wav.samples[offset..<end]))
+            if !events.isEmpty, firstMs == nil { firstMs = nowMs() - t0 }
+            eventCount += events.count
+            for e in events {
+                if e.isCommit { commits += 1 } else if e.isReplace { replaces += 1 } else if e.isPartial { partialEvents += 1 } else if e.isEndOfTurn { eous += 1; if (e.p ?? 0) > 0.5 { eouHigh += 1 } }
+            }
+            _ = AsrEngine.applyLiveEvents(events, committed: &committed, partial: &partial)
+            offset = end
+            if realtime { try await Task.sleep(nanoseconds: 100_000_000) }
+        }
+        let finalEvents = session.finish()
+        if !finalEvents.isEmpty, firstMs == nil { firstMs = nowMs() - t0 }
+        for e in finalEvents {
+            if e.isCommit { commits += 1 } else if e.isReplace { replaces += 1 } else if e.isPartial { partialEvents += 1 } else if e.isEndOfTurn { eous += 1; if (e.p ?? 0) > 0.5 { eouHigh += 1 } }
+        }
+        _ = AsrEngine.applyLiveEvents(finalEvents, committed: &committed, partial: &partial)
+        let ms = nowMs() - t0
+        session.free(); model.free()
+        let words = committed.map { w -> [String: Any] in ["text": w.text, "start": w.start, "end": w.end] }
+        jsonPrint([
+            "audioSec": Double(wav.samples.count) / 16_000.0, "loadMs": loadMs, "ms": ms, "firstEventMs": firstMs ?? NSNull(),
+            "threads": Int(threads), "beam": Int(beam), "language": lang, "committedWords": words.count,
+            "commits": commits, "replaces": replaces, "partialEvents": partialEvents, "eou": eous, "eouHigh": eouHigh,
+            "finalEvents": finalEvents.count, "text": wordsJoined(committed.map { Word(text: $0.text, start: $0.start, end: $0.end, join: $0.join) }),
+            "words": words, "peakRSSMB": Double(peakRSSBytes()) / 1_048_576.0
+        ])
+    }
+
+    // MARK: lid
+
+    static func runLID(_ args: [String]) throws {
+        guard let modelPath = arg(args, "--model"), let wavPath = arg(args, "--wav") else {
+            fputs("lid: --model <tinylid.bin> --wav <wav> [--vad <onnx>] [--candidates fa,en] [--threads N]\n", stderr); exit(2)
+        }
+        let wav = try WAVFile.read(url: URL(fileURLWithPath: wavPath))
+        let t0 = nowMs()
+        let lid = try TinyLID(modelPath: modelPath, vadPath: arg(args, "--vad"), threads: UInt32(intArg(args, "--threads", Int(perfCoreCount()))))
+        let loadMs = nowMs() - t0
+        let t1 = nowMs()
+        let candidates = arg(args, "--candidates")
+        let detected = lid.detect(wav.samples, candidates: candidates ?? lid.languages.filter { $0 != "nospeech" }.joined(separator: ","))
+        let detectMs = nowMs() - t1
+        let t2 = nowMs()
+        let top = lid.predict(wav.samples).prefix(5)
+        let predictMs = nowMs() - t2
+        let t3 = nowMs()
+        let speech = lid.speech(wav.samples)
+        let speechMs = nowMs() - t3
+        jsonPrint([
+            "classes": lid.languages.count, "languageCount": lid.languages.count, "loadMs": loadMs,
+            "detected": detected?.language ?? NSNull(), "confidence": detected.map { Double($0.probability) } ?? NSNull(),
+            "detectMs": detectMs, "predictMs": predictMs,
+            "top": top.map { ["language": $0.language, "p": Double($0.probability)] as [String: Any] },
+            "speechSec": Double(speech.count) / 16_000.0, "speechMs": speechMs,
+            "audioSec": Double(wav.samples.count) / 16_000.0
+        ])
+    }
+
+    // MARK: decode (AVFoundation / optional FFmpeg fallback)
+
+    static func runDecode(_ args: [String]) async throws {
+        guard let path = arg(args, "--input") else { fputs("decode: --input <file> [--stream N] [--out-wav <wav>]\n", stderr); exit(2) }
+        let url = URL(fileURLWithPath: path)
+        let stream = arg(args, "--stream").flatMap { Int($0) }
+        let streams = AudioDecoder.probe(url: url)
+        let t0 = nowMs()
+        var result: [String: Any] = ["input": url.lastPathComponent, "ffmpegAvailable": AudioDecoder.ffmpegPath() != nil, "avFoundationTracks": streams.count]
+        do {
+            let decoded = try await AudioDecoder.decode(url: url, streamIndex: stream)
+            let ms = nowMs() - t0
+            if let out = arg(args, "--out-wav") { try WAVWriter.write(samples: decoded.samples, to: URL(fileURLWithPath: out)) }
+            result["ok"] = true
+            result["samples"] = decoded.samples.count
+            result["audioSec"] = decoded.duration
+            result["container"] = decoded.container
+            result["usedFFmpeg"] = decoded.usedFFmpeg
+            result["streamIndex"] = decoded.streamIndex ?? NSNull()
+            result["streams"] = decoded.streams.map { ["id": $0.id, "audioIndex": $0.audioIndex, "codec": $0.codec, "channels": $0.channels, "language": $0.language ?? "", "title": $0.title ?? "", "default": $0.defaultValue] as [String: Any] }
+            result["decodeMs"] = ms
+            result["peakRSSMB"] = Double(peakRSSBytes()) / 1_048_576.0
+        } catch {
+            result["ok"] = false
+            result["error"] = error.localizedDescription
+            result["decodeMs"] = nowMs() - t0
+            result["streams"] = streams.map { ["id": $0.id, "audioIndex": $0.audioIndex, "codec": $0.codec, "channels": $0.channels, "language": $0.language ?? "", "title": $0.title ?? "", "default": $0.defaultValue] as [String: Any] }
+        }
+        jsonPrint(result)
+    }
+
+    // MARK: store (self-contained model-store and persistence checks in GOFTAR_SUPPORT_DIR)
+
+    static func runStore(_ args: [String]) async throws {
+        let action = args.count > 2 ? args[2] : "selftest"
+        let store = ModelStore.shared
+        switch action {
+        case "provision":
+            let installed = try store.provisionBundledIfNeeded()
+            jsonPrint(["installed": installed, "modelsDir": AppPaths.modelsDir.path, "installedModels": store.installedModels().map { ["id": $0.id, "sha256": $0.meta.sha256, "source": $0.meta.source.rawValue, "catalogVerified": $0.meta.catalogVerified, "hasBackup": $0.hasBackup] as [String: Any] }])
+        case "status":
+            let cache = store.loadUpdateCache()
+            let list = store.installedModels().map { m -> [String: Any] in
+                let st = store.updateStatus(for: m, cache: cache)
+                return ["id": m.id, "source": m.meta.source.rawValue, "catalogVerified": m.meta.catalogVerified, "sha256": m.meta.sha256, "hasBackup": m.hasBackup, "state": st.state.rawValue, "copy": m.model?.nameEn ?? ""]
+            }
+            if let data = try? JSONSerialization.data(withJSONObject: ["cache": cache.map { ["checkedAt": ISO8601DateFormatter().string(from: $0.checkedAt), "revision": $0.release.revision, "packs": $0.packs.count] as [String: Any] } ?? NSNull(), "models": list], options: [.prettyPrinted, .sortedKeys]) {
+                FileHandle.standardOutput.write(data); print("")
+            }
+        case "verify":
+            guard let id = arg(args, "--id") else { exit(2) }
+            let v = try store.verify(id)
+            jsonPrint(["id": v.id, "ok": v.ok, "expected": v.expected, "actual": v.actual, "detail": v.detail])
+        case "rollback":
+            guard let id = arg(args, "--id") else { exit(2) }
+            let meta = try store.rollback(id)
+            jsonPrint(["id": id, "sha256": meta.sha256, "source": meta.source.rawValue, "installedAt": ISO8601DateFormatter().string(from: meta.installedAt)])
+        case "remove":
+            guard let id = arg(args, "--id") else { exit(2) }
+            try store.remove(id)
+            jsonPrint(["removed": id])
+        case "import":
+            guard let id = arg(args, "--id"), let file = arg(args, "--file") else { exit(2) }
+            let p = ProgressPrinter()
+            let meta = try store.importLocal(id: id, fileURL: URL(fileURLWithPath: file), progress: p)
+            jsonPrint(["id": meta.id, "sha256": meta.sha256, "rawBytes": meta.rawBytes, "source": meta.source.rawValue, "catalogVerified": meta.catalogVerified, "hasBackup": store.installedModel(id)?.hasBackup ?? false])
+        case "check-updates":
+            let cache = try await store.checkForUpdates()
+            let installed = store.installedModels().map { m -> [String: Any] in
+                let st = store.updateStatus(for: m, cache: cache)
+                return ["id": m.id, "state": st.state.rawValue, "installedGz": st.installedGzSha256 ?? "", "latestGz": st.latestGzSha256 ?? ""]
+            }
+            jsonPrint(["revision": cache.release.revision, "commitTitle": cache.release.commitTitle ?? "", "packs": cache.packs.count, "installed": installed] as [String: Any])
+        case "update":
+            guard let id = arg(args, "--id"), let cache = store.loadUpdateCache() else { fputs("update: --id and a previous check-updates run are required\n", stderr); exit(2) }
+            let p = ProgressPrinter()
+            let meta = try await store.downloadUpdate(id: id, cache: cache, progress: p)
+            jsonPrint(["id": meta.id, "sha256": meta.sha256, "source": meta.source.rawValue, "upstreamRevision": meta.upstreamRevision ?? "", "hasBackup": store.installedModel(id)?.hasBackup ?? false] as [String: Any])
+        case "selftest":
+            try await SelfTest.run()
+        default:
+            fputs("store: unknown action \(action)\n", stderr); exit(2)
+        }
+    }
+
+    // MARK: export
+
+    static func runExport(_ args: [String]) throws {
+        guard let input = arg(args, "--input") else { fputs("export: --input <project.json> [--format srt] [--out file]\n", stderr); exit(2) }
+        let dec = JSONDecoder()
+        let data = try Data(contentsOf: URL(fileURLWithPath: input))
+        let project = try dec.decode(Project.self, from: data)
+        var opts = ExportOptions()
+        if let f = arg(args, "--format"), let format = ExportFormat(rawValue: f) { opts.format = format }
+        opts.original = hasFlag(args, "--original")
+        opts.timestamps = hasFlag(args, "--timestamps")
+        opts.includeWords = hasFlag(args, "--words")
+        opts.persianDigits = hasFlag(args, "--persian-digits")
+        opts.normalizePersian = hasFlag(args, "--normalize")
+        opts.baseName = Exporters.defaultBaseName(project)
+        let text = Exporters.render(project, opts)
+        if let out = arg(args, "--out") { try text.write(toFile: out, atomically: true, encoding: .utf8) }
+        else { FileHandle.standardOutput.write(Data(text.utf8)) }
+    }
+}
+
+final class ProgressPrinter: ModelStoreProgress, @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = ""
+    func report(_ stage: InstallStage, _ fraction: Double, _ detail: String) {
+        lock.lock(); defer { lock.unlock() }
+        let line = "\(stage.rawValue) \(Int(fraction * 100))% \(detail)"
+        if line != last { last = line; fputs("[\(line)]\n", stderr) }
+    }
+}

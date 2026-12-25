@@ -1,3 +1,10 @@
 .DS_Store
 node_modules/
 *.log
+
+# Phase Two build outputs and fetched upstream sources (recreated by scripts/phase2)
+build/
+native/.build/
+native/.swiftpm/
+vendor/
+native/vendor/

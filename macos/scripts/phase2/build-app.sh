@@ -1,0 +1,125 @@
+#!/bin/bash
+# Assembles the arm64 macOS application bundle for Goftar Studio from the SwiftPM build.
+# Requires only the Xcode Command Line Tools (swift, sips, iconutil, codesign, plutil).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+NATIVE="$ROOT/native"
+RES="$NATIVE/Resources"
+SRC_RES="$NATIVE/Sources/GoftarKit/Resources"
+APP="$ROOT/build/Goftar Studio.app"
+CONFIG="${GOFTAR_BUILD_CONFIG:-release}"
+
+echo "==> Building GoftarStudio ($CONFIG)"
+cd "$NATIVE"
+swift build -c "$CONFIG" --product GoftarStudio
+BIN="$NATIVE/.build/$CONFIG/GoftarStudio"
+[ -x "$BIN" ] || { echo "missing binary: $BIN" >&2; exit 1; }
+
+echo "==> Assembling bundle"
+rm -rf "$APP"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Fonts" "$APP/Contents/Resources/legal" "$APP/Contents/Resources/Models"
+cp "$BIN" "$APP/Contents/MacOS/GoftarStudio"
+
+# SwiftPM resource bundle (required by Bundle.module) and direct copies for ResourceLoader
+cp -R "$NATIVE/.build/$CONFIG/GoftarStudio_GoftarKit.bundle" "$APP/Contents/Resources/"
+cp "$SRC_RES/Localizable.json" "$APP/Contents/Resources/Localizable.json"
+cp "$SRC_RES/catalog.json" "$APP/Contents/Resources/catalog.json"
+
+# Bundled fonts (Vazirmatn, SIL OFL 1.1)
+cp "$RES/Fonts/"*.ttf "$APP/Contents/Resources/Fonts/"
+cp "$RES/Fonts/Vazirmatn-OFL.txt" "$APP/Contents/Resources/Fonts/Vazirmatn-OFL.txt"
+
+# Licence and attribution texts
+cp "$RES/legal/"*.txt "$APP/Contents/Resources/legal/"
+
+# Branding (approved Web 2.0 Graphite icon; symbol and colours unchanged)
+cp "$RES/AppIcon.png" "$APP/Contents/Resources/AppIcon.png"
+ICONSET="$ROOT/build/AppIcon.iconset"
+rm -rf "$ICONSET"
+mkdir -p "$ICONSET"
+for size in 16 32 128 256 512; do
+  sips -z $size $size "$RES/AppIcon.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
+  double=$((size * 2))
+  sips -z $double $double "$RES/AppIcon.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+rm -rf "$ICONSET"
+
+# Engine assets shipped compressed: Persian v2 and English/Russian/Ukrainian packs plus helpers
+MODELS="$ROOT/vendor/tinyasr-src/models"
+for f in fa.tzf.gz en-ru-uk.tzf.gz silero_vad.onnx.gz tinylid.bin.gz tinypar.tpar.gz; do
+  cp "$MODELS/$f" "$APP/Contents/Resources/Models/$f"
+done
+
+cat > "$APP/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleExecutable</key>
+  <string>GoftarStudio</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.goftarstudio.mac</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>Goftar Studio</string>
+  <key>CFBundleDisplayName</key>
+  <string>Goftar Studio</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>1.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>1</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>14.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.productivity</string>
+  <key>LSArchitecturePriority</key>
+  <array>
+    <string>arm64</string>
+  </array>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <key>NSPrincipalClass</key>
+  <string>NSApplication</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Goftar Studio uses the microphone to transcribe speech live on this Mac. Audio is processed locally and never leaves your Mac.</string>
+  <key>NSHumanReadableCopyright</key>
+  <string>Copyright © 2026 AmirMohammad Fallah. GPL-3.0-or-later.</string>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Audio or Video</string>
+      <key>CFBundleTypeRole</key>
+      <string>Viewer</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.audio</string>
+        <string>public.movie</string>
+      </array>
+    </dict>
+  </array>
+</dict>
+</plist>
+PLIST
+
+plutil -lint "$APP/Contents/Info.plist" >/dev/null
+
+echo "==> Signing (ad hoc, local distribution)"
+codesign --force --deep --sign - --timestamp=none "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | tail -2
+
+echo "==> Bundle ready: $APP"
+du -sh "$APP"
+du -sh "$APP/Contents/MacOS/GoftarStudio" "$APP/Contents/Resources/Models" "$APP/Contents/Resources/Fonts"
+shasum -a 256 "$APP/Contents/MacOS/GoftarStudio"
