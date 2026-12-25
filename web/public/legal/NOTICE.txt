@@ -1,0 +1,91 @@
+Goftar Studio — NOTICE and third-party attribution
+==================================================
+
+Goftar Studio
+  Copyright (C) 2026 Goftar Studio contributors
+  License: GNU General Public License v3.0 or later (GPL-3.0-or-later)
+  Source:  the corresponding-source archives shipped alongside every production build at /source/
+           (goftar-studio-1.0.0-source.tar.gz, goftar-studio-1.0.0-runtime-models.tar.gz,
+           goftar-studio-1.0.0-ffmpeg.tar.gz) — see /source/README.txt and docs/licensing.md
+
+This program is free software; you can redistribute it and/or modify it under the terms of the GNU General Public
+License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any
+later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied
+warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more
+details (LICENSE in this directory).
+
+Goftar Studio links against TinyASR and bundles an FFmpeg WebAssembly build, which is why it is released under
+GPL-3.0-or-later. See docs/licensing.md for the audit of all components and obligations for distributors.
+
+
+TinyASR (runtime, core assets and language models)
+--------------------------------------------------
+  Copyright: the TinyASR authors (dkaraush / Telegram)
+  License:   GNU General Public License v3.0 or later (GPL-3.0-or-later)
+  Source:    https://github.com/dkaraush/tinyasr
+  Revision:  39021c5372df3d311c9968583c60331e03ab097b
+  Models:    https://huggingface.co/TelegramMessenger/TinyASR
+  Revision:  7a22af6ecb5b28aab96afb92be6b528b079a4d7d
+
+  Unmodified upstream WebAssembly builds redistributed in public/runtime/:
+    tinyasr.wasm, tinyasr-relaxed.wasm, tinyasr-mt.wasm, tinyasr-mt-relaxed.wasm
+
+  Upstream core assets redistributed in public/models/ (uncompressed in the browser at install time):
+    silero_vad.onnx.gz  (Silero VAD model as shipped by upstream)
+    tinypar.tpar.gz     (paragraphing model as shipped by upstream)
+    tinylid.bin.gz      (TinyLID language identification model, 79 classes)
+
+  Bundled preview language packs redistributed under the upstream GPL-3.0-or-later license:
+    fa.tzf.gz           Persian
+    en-ru-uk.tzf.gz     English, Russian, Ukrainian
+  The other 36 language packs are fetched on demand from upstream / configured mirrors or imported from local
+  files; every pack is verified against its pinned SHA-256 (upstream/probe.json) before use.
+  TinyLID / Silero VAD / TinyASR are provided by their authors; this project is not affiliated with or endorsed
+  by them or by Telegram.
+
+
+FFmpeg / ffmpeg.wasm
+--------------------
+  FFmpeg — https://ffmpeg.org
+  License: GNU General Public License v2 or later (GPL-2.0-or-later), as compiled in the ffmpeg.wasm core.
+  Source:  https://github.com/ffmpegwasm/ffmpeg.wasm (FFmpeg compiles of FFmpeg)
+
+  @ffmpeg/core 0.12.10   GPL-2.0-or-later   (public/ffmpeg/esm/ffmpeg-core.js, ffmpeg-core.wasm)
+  @ffmpeg/ffmpeg 0.12.15 MIT                (public/ffmpeg/ffmpeg/worker.js, const.js, errors.js)
+
+  Used locally in the browser only as a fallback audio extractor for containers the browser cannot decode
+  (MKV, AVI, MPEG-TS and similar). ffmpeg.wasm is not affiliated with this project.
+
+
+Vazirmatn typeface
+------------------
+  Copyright (c) Saber Rastikerdar and contributors — https://github.com/rastikerdar/vazirmatn
+  License: SIL Open Font License 1.1 (OFL-1.1)
+  Source:  @fontsource-variable/vazirmatn 5.3.1 (bundled variable font files; see the package's LICENSE file)
+
+  The font is bundled for Persian/Arabic-script UI text. It may not be sold by itself. The OFL copyright notice
+  and license accompany the font in the @fontsource-variable/vazirmatn package and in this notice.
+
+
+JavaScript dependencies (see package.json / package-lock.json for exact versions)
+---------------------------------------------------------------------------------
+  React / React DOM 19.3.1                                   MIT
+  Vite 8.4.6, @vitejs/plugin-react 6.4.0                     MIT
+  Tailwind CSS 4.3.5, @tailwindcss/vite 4.3.5                MIT
+  Vitest 5.1.2                                                MIT
+  TypeScript 7.1.2                                            Apache-2.0
+  Playwright / @playwright/test 1.66.1                        Apache-2.0
+  fake-indexeddb 6.2.9                                        Apache-2.0
+  (all transitive packages: MIT, Apache-2.0, BSD-3-Clause, ISC, BlueOak-1.0.0, MPL-2.0 — see docs/licensing.md)
+
+  The in-app Licenses page (#/licenses) lists the primary components and links to their projects.
+
+
+Test and benchmark data (not part of the application bundle)
+------------------------------------------------------------
+  Google FLEURS — https://huggingface.co/datasets/google/fleurs
+  License: Creative Commons Attribution 4.0 International (CC-BY-4.0)
+  Used for the four clips in tests/fixtures/audio/ and the benchmark corpus fetched by scripts/fetch-bench-corpus.py.
+  Attribution: "Google FLEURS".

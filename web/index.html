@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark light" />
+    <meta name="theme-color" content="#0e0f11" />
+    <meta name="description" content="Goftar Studio — private, local-first speech-to-text for Persian and 70+ languages, powered by TinyASR WebAssembly. Your audio never leaves your device." />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <title>Goftar Studio — Local Speech to Text</title>
+    <!--CSP-->
+    <script>
+      // Boot script: apply the saved theme and UI language before first paint (no flash). Kept tiny and CSP-hashed at build time.
+      (function () {
+        try {
+          var raw = localStorage.getItem('goftar.settings.v1');
+          var s = raw ? JSON.parse(raw) : {};
+          var theme = s.theme || 'system';
+          var dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var root = document.documentElement;
+          root.classList.toggle('dark', dark);
+          var lang = s.uiLang === 'fa' ? 'fa' : 'en';
+          root.lang = lang;
+          root.dir = lang === 'fa' ? 'rtl' : 'ltr';
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>Goftar Studio needs JavaScript and WebAssembly to run speech recognition locally in your browser.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

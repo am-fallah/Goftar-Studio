@@ -1,0 +1,52 @@
+{
+  "source": "google/fleurs",
+  "split": "dev",
+  "license": "CC-BY-4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "archives": {
+    "fa": "https://huggingface.co/datasets/google/fleurs/resolve/main/data/fa_ir/audio/dev.tar.gz",
+    "en": "https://huggingface.co/datasets/google/fleurs/resolve/main/data/en_us/audio/dev.tar.gz"
+  },
+  "items": [
+    {
+      "file": "fa-scientists.wav",
+      "fleursId": "10456975223225549678.wav",
+      "lang": "fa",
+      "durationSec": 6.6,
+      "raw": "به گفته دانشمندان، انفجار ناشی از این برخورد بسیار گسترده بود.",
+      "normalized": "به گفته دانشمندان انفجار ناشی از این برخورد بسیار گسترده بود",
+      "gender": "MALE",
+      "sha256": "fac5f947095a5f7f5ae7f8727e84d295568f5d53aef14721b1f193ed1a56836e"
+    },
+    {
+      "file": "fa-competition.wav",
+      "fleursId": "10049006222377318397.wav",
+      "lang": "fa",
+      "durationSec": 9.54,
+      "raw": "بزرگترین مسابقه سال در ماه دسامبر در زمین‌های چوگان «لاس کانیتاس» اتفاق می‌افتد.",
+      "normalized": "بزرگترین مسابقه سال در ماه دسامبر در زمین‌های چوگان لاس کانیتاس اتفاق می‌افتد",
+      "gender": "MALE",
+      "sha256": "1d61a7c35bd23de657aac5d557036e170ff8733ecae4616271e52f8514b4c61f"
+    },
+    {
+      "file": "en-satellite.wav",
+      "fleursId": "10010138729160973689.wav",
+      "lang": "en",
+      "durationSec": 6.54,
+      "raw": "When you call someone who is thousands of miles away, you are using a satellite.",
+      "normalized": "when you call someone who is thousands of miles away you are using a satellite",
+      "gender": "MALE",
+      "sha256": "048169439c0328b758349af74aeb54a82a7a476e309709eb791dced06db25d48"
+    },
+    {
+      "file": "en-islands.wav",
+      "fleursId": "10238777279729691182.wav",
+      "lang": "en",
+      "durationSec": 4.44,
+      "raw": "The east African islands are in the Indian Ocean off the eastern coast of Africa.",
+      "normalized": "the east african islands are in the indian ocean off the eastern coast of africa",
+      "gender": "FEMALE",
+      "sha256": "0e442fc0aa37a2f0b0a1847bcab7b0cb1ac0d4e9daf600422583da65ae5e474e"
+    }
+  ]
+}
