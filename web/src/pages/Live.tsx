@@ -224,7 +224,7 @@ export function LivePage() {
     const changed = result.refined?.changed ?? 0;
     const hasText = result.segments.length > 0;
     return (
-      <div className="page" style={{ maxWidth: 900 }}>
+      <div className="page live-page" style={{ maxWidth: 900 }}>
         <div className="page-head">
           <div>
             <div className="eyebrow">{t('Live')}</div>
@@ -331,7 +331,7 @@ export function LivePage() {
   const styleOpts = { normalizePersian: settings.normalizePersianDisplay, persianDigits: settings.persianDigits };
 
   return (
-    <div className="page" style={{ maxWidth: 980 }}>
+    <div className="page live-page" style={{ maxWidth: 1040 }}>
       <div className="page-head">
         <div>
           <div className="eyebrow">{t('Live')}</div>
@@ -340,10 +340,11 @@ export function LivePage() {
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px] lg:items-start">
-        <div className="grid gap-4">
+      <div className="live-layout">
+        <div className="live-main">
           <section className="live-stage" aria-live="polite">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="live-stage-head">
+              <div className="live-status-group">
               {live.status === 'starting' ? (
                 <>
                   <Spinner size={15} />
@@ -387,28 +388,31 @@ export function LivePage() {
                   {live.lid.sure ? t('confirmed') : t('not sure yet')}
                 </span>
               )}
-              <span className="timer ms-auto" style={{ fontSize: 24 }} aria-live="off">
+              </div>
+              <span className="timer" aria-live="off">
                 {formatClock(live.status === 'idle' || live.status === 'error' || live.status === 'starting' ? 0 : live.elapsedSec)}
               </span>
             </div>
 
-            {live.status === 'idle' || live.status === 'error' ? (
-              <div className="waveform" aria-hidden="true">
-                {Array.from({ length: BAR_COUNT }).map((_, i) => (
-                  <span key={i} style={{ height: 4 + 10 * Math.abs(Math.sin(i / 6)) * Math.abs(Math.cos(i / 11)), opacity: 0.22 }} />
-                ))}
-              </div>
-            ) : (
-              <div className="waveform" aria-hidden="true">
-                {Array.from({ length: BAR_COUNT }).map((_, i) => {
-                  const v = bars[i] ?? 0;
-                  const h = Math.max(3, Math.min(64, Math.sqrt(v) * 70));
-                  return <span key={i} style={{ height: h, opacity: 0.35 + 0.65 * Math.min(1, v * 4) }} />;
-                })}
-              </div>
-            )}
+            <div className={`waveform-well${live.status === 'listening' ? ' is-live' : ''}`}>
+              {live.status === 'idle' || live.status === 'error' ? (
+                <div className="waveform" aria-hidden="true">
+                  {Array.from({ length: BAR_COUNT }).map((_, i) => (
+                    <span key={i} style={{ height: 4 + 10 * Math.abs(Math.sin(i / 6)) * Math.abs(Math.cos(i / 11)), opacity: 0.22 }} />
+                  ))}
+                </div>
+              ) : (
+                <div className="waveform" aria-hidden="true">
+                  {Array.from({ length: BAR_COUNT }).map((_, i) => {
+                    const v = bars[i] ?? 0;
+                    const h = Math.max(3, Math.min(64, Math.sqrt(v) * 70));
+                    return <span key={i} style={{ height: h, opacity: 0.35 + 0.65 * Math.min(1, v * 4) }} />;
+                  })}
+                </div>
+              )}
+            </div>
 
-            <div>
+            <div className="live-level">
               <div className="flex items-center justify-between text-xs mb-1.5" style={{ color: 'var(--muted)' }}>
                 <span>{t('Input level')}</span>
                 <span className="tabular-nums">
@@ -433,7 +437,7 @@ export function LivePage() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="live-controls">
               {(live.status === 'idle' || live.status === 'error') && (
                 <Button variant="record" size="lg" onClick={start} disabled={available.codes.length === 0}>
                   <IconMic size={18} />
@@ -517,7 +521,7 @@ export function LivePage() {
           </section>
         </div>
 
-        <aside className="card card-pad grid gap-4" aria-label={t('Transcription options')}>
+        <aside className="card card-pad live-options" aria-label={t('Transcription options')}>
           <div>
             <div className="field-label">{t('Listening language')}</div>
             <Segmented

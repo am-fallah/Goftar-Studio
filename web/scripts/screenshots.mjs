@@ -2,10 +2,10 @@
 // Capture the curated documentation screenshots in docs/screenshots/ from a running preview build, using the real
 // engine (the bundled Persian / English packs and the generated test fixtures) — no mocked data.
 //
-// Prerequisite: `npm run build` + `npm run preview` (default http://127.0.0.1:4173) and generated fixtures
+// Prerequisite: `npm run build` + `npm run preview` (default http://127.0.0.1:4174) and generated fixtures
 // (`node scripts/make-fixtures.mjs`).
 //
-// Usage: node scripts/screenshots.mjs [--base http://127.0.0.1:4173] [--out docs/screenshots]
+// Usage: node scripts/screenshots.mjs [--base http://127.0.0.1:4174] [--out docs/screenshots]
 // Optional: CHROME_PATH=<chromium executable> to use a specific browser build.
 
 import fs from 'node:fs';
@@ -17,7 +17,7 @@ const argOf = (name, fallback) => {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback;
 };
-const BASE = argOf('base', 'http://127.0.0.1:4173');
+const BASE = argOf('base', 'http://127.0.0.1:4174');
 const OUT = path.resolve(ROOT, argOf('out', 'docs/screenshots'));
 const FIX = path.join(ROOT, 'tests/fixtures');
 const FA = path.join(FIX, 'audio/fa-scientists.wav');

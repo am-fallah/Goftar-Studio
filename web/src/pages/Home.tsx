@@ -1,4 +1,4 @@
-// Home: hero, quick actions, capability snapshot, installed packs, storage and recent projects.
+// Home: a calm, practical workspace — capture actions, recent projects, system status and installed packs.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { navigate } from '../lib/router';
@@ -21,10 +21,8 @@ import {
   IconFolder,
   IconLock,
   IconMic,
-  IconShield,
-  IconSparkles,
+  IconSettings,
   IconUpload,
-  IconWave,
 } from '../components/Icons';
 
 export function HomePage() {
@@ -67,89 +65,89 @@ export function HomePage() {
   const persistent = storage?.persisted === true;
 
   return (
-    <div className="page">
-      <section className="hero" aria-labelledby="hero-title">
-        <div className="eyebrow flex items-center gap-2" style={{ marginBottom: 12 }}>
+    <div className="page home-page">
+      <header className="home-head">
+        <div className="home-intro">
+          <div className="eyebrow">{t('Workspace')}</div>
+          <h1 id="hero-title" className="home-title">
+            {t('Speech to text, entirely in your browser.')}
+          </h1>
+          <p className="lead">
+            {t(
+              "Goftar Studio runs Telegram's TinyASR speech engine locally with WebAssembly. Your audio, video and transcripts never touch a server — there is no server.",
+            )}
+          </p>
+        </div>
+        <div className="home-head-status">
           <span className="badge badge-accent">
-            <IconSparkles size={12} /> TinyASR · WebAssembly
+            <IconCube size={12} /> TinyASR · WebAssembly
           </span>
           <span className="badge">
-            <span className="dot" style={{ color: 'var(--good)' }} />
+            <span className="dot" style={{ color: online ? 'var(--good)' : 'var(--warn)' }} />
             {online ? t('100% on-device') : t('Offline')}
           </span>
         </div>
-        <h1 id="hero-title">{t('Speech to text, entirely in your browser.')}</h1>
-        <p className="lead">
-          {t(
-            "Goftar Studio runs Telegram's TinyASR speech engine locally with WebAssembly. Your audio, video and transcripts never touch a server — there is no server.",
-          )}
-        </p>
-        <div className="hero-actions">
-          <Button variant="record" size="lg" onClick={() => navigate('/live')}>
+      </header>
+
+      <section className="capture-grid" aria-label={t('Quick actions')}>
+        <button type="button" className="capture-action capture-action-primary" onClick={() => navigate('/live')}>
+          <span className="capture-icon">
             <IconMic size={18} />
-            {t('Start recording')}
-          </Button>
-          <Button variant="secondary" size="lg" onClick={() => inputRef.current?.click()}>
-            <IconUpload size={17} />
-            {t('Choose files')}
-          </Button>
-          <input
-            ref={inputRef}
-            type="file"
-            multiple
-            accept="audio/*,video/*,.mkv,.avi,.m4a,.flac,.ogg,.opus,.wav,.mp3,.mp4,.mov,.webm,.ts,.mpeg,.mpg,.m4v"
-            className="sr-only"
-            tabIndex={-1}
-            aria-hidden="true"
-            onChange={(e) => {
-              if (e.target.files?.length) addFiles(e.target.files);
-              e.target.value = '';
-            }}
-          />
-        </div>
+          </span>
+          <span className="capture-copy">
+            <strong>{t('Start recording')}</strong>
+            <span>{t('Speak naturally. Text appears as you talk and is refined when you stop.')}</span>
+          </span>
+          <IconChevronRight size={16} className="capture-chevron" />
+        </button>
+        <button type="button" className="capture-action" onClick={() => inputRef.current?.click()}>
+          <span className="capture-icon capture-icon-neutral">
+            <IconUpload size={18} />
+          </span>
+          <span className="capture-copy">
+            <strong>{t('Transcribe files')}</strong>
+            <span>{t('Drop audio or video files here')}</span>
+          </span>
+          <IconChevronRight size={16} className="capture-chevron" />
+        </button>
+        <button type="button" className="capture-action" onClick={() => navigate('/projects')}>
+          <span className="capture-icon capture-icon-neutral">
+            <IconFolder size={18} />
+          </span>
+          <span className="capture-copy">
+            <strong>{t('Projects')}</strong>
+            <span>
+              {rows.length} {t('projects')} · {totalWords} {t('words')}
+            </span>
+          </span>
+          <IconChevronRight size={16} className="capture-chevron" />
+        </button>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          accept="audio/*,video/*,.mkv,.avi,.m4a,.flac,.ogg,.opus,.wav,.mp3,.mp4,.mov,.webm,.ts,.mpeg,.mpg,.m4v"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => {
+            if (e.target.files?.length) addFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
       </section>
 
-      <div className="mt-5 grid gap-3.5 sm:grid-cols-3">
-        <div className="feature-card">
-          <div className="feature-icon">
-            <IconLock size={17} />
-          </div>
-          <h2 style={{ fontSize: 14.5 }}>{t('Private by construction')}</h2>
-          <p className="mt-1.5 text-sm" style={{ color: 'var(--muted)', lineHeight: 1.6 }}>
-            {t('Audio is decoded and recognized inside this tab. There is no upload, no account and no API key.')}
-          </p>
-        </div>
-        <div className="feature-card">
-          <div className="feature-icon" style={{ background: 'var(--good-soft)', color: 'var(--good)' }}>
-            <IconWave size={17} />
-          </div>
-          <h2 style={{ fontSize: 14.5 }}>{t('Works offline')}</h2>
-          <p className="mt-1.5 text-sm" style={{ color: 'var(--muted)', lineHeight: 1.6 }}>
-            {t('The app shell, engine and installed language packs are cached on your device, so transcription keeps working with the network off.')}
-          </p>
-        </div>
-        <div className="feature-card">
-          <div className="feature-icon" style={{ background: 'var(--warn-soft)', color: 'var(--warn)' }}>
-            <IconShield size={17} />
-          </div>
-          <h2 style={{ fontSize: 14.5 }}>{t('You stay in control')}</h2>
-          <p className="mt-1.5 text-sm" style={{ color: 'var(--muted)', lineHeight: 1.6 }}>
-            {t("Projects live in this browser's storage and can be exported or deleted at any time.")}
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-6 grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <section className="card" aria-labelledby="recent-title">
+      <div className="home-grid">
+        <section className="card recent-card" aria-labelledby="recent-title">
           <div className="card-head">
             <h2 id="recent-title" className="card-title">
-              <IconFolder size={16} />
+              <IconFolder size={15} />
               {t('Recent projects')}
             </h2>
             {rows.length > 0 && (
               <a href="#/projects" className="btn btn-ghost btn-sm">
                 {t('View all')}
-                <IconChevronRight size={14} />
+                <IconChevronRight size={14} className="icon-dir" />
               </a>
             )}
           </div>
@@ -177,7 +175,7 @@ export function HomePage() {
               </div>
             </div>
           ) : (
-            <div className="project-grid" style={{ padding: 14 }}>
+            <div className="project-grid home-projects">
               {recent.map((p) => (
                 <ProjectCard key={p.id} p={p} />
               ))}
@@ -185,116 +183,109 @@ export function HomePage() {
           )}
         </section>
 
-        <section className="card" aria-labelledby="status-title">
-          <div className="card-head">
-            <h2 id="status-title" className="card-title">
-              <IconCube size={16} />
-              {t('System status')}
-            </h2>
-          </div>
-          <dl className="px-5 py-3" style={{ margin: 0 }}>
-            <div className="kv">
-              <dt>{t('Engine')}</dt>
-              <dd>
-                TinyASR · {t('API')} {UPSTREAM.apiVersion} · {wasm.wasm ? (wasm.relaxedSimd ? t('relaxed SIMD') : t('SIMD')) : t('Unavailable')}
-              </dd>
+        <aside className="home-side">
+          <section className="card status-card" aria-labelledby="status-title">
+            <div className="card-head">
+              <h2 id="status-title" className="card-title">
+                <IconCube size={15} />
+                {t('System status')}
+              </h2>
+              <span className={`badge ${persistent ? 'badge-good' : 'badge-warn'}`}>
+                <span className="dot" />
+                {persistent ? t('Granted') : t('Best-effort')}
+              </span>
             </div>
-            <div className="kv">
-              <dt>{t('Threads in use')}</dt>
-              <dd>
-                {typeof globalThis.crossOriginIsolated !== 'undefined' && globalThis.crossOriginIsolated
-                  ? `${Math.min(4, Math.max(1, navigator.hardwareConcurrency || 1))} ${t('threads')}`
-                  : t('single thread')}
-              </dd>
-            </div>
-            <div className="kv">
-              <dt>{t('Installed language packs')}</dt>
-              <dd>{offlinePacks.length}</dd>
-            </div>
-            <div className="kv">
-              <dt>{t('Projects')}</dt>
-              <dd>
-                {rows.length} · {totalWords} {t('words')}
-              </dd>
-            </div>
-            <div className="kv">
-              <dt>{t('Browser storage')}</dt>
-              <dd>
-                {storage?.supported
-                  ? `${formatBytes(storage.usage)} / ${formatBytes(storage.quota)}`
-                  : t('Unknown')}
-                {installedModelsBytes > 0 ? ` · ${t('packs')}: ${formatBytes(installedModelsBytes)}` : ''}
-              </dd>
-            </div>
-            <div className="kv">
-              <dt>{t('Persistent storage')}</dt>
-              <dd>
-                {persistent ? (
-                  <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--good)' }}>
-                    <span className="dot" /> {t('Granted')}
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--warn)' }}>
-                    <IconAlert size={13} /> {t('Best-effort')}
-                  </span>
-                )}
-              </dd>
-            </div>
-          </dl>
-          {!persistent && (
-            <div className="px-5 pb-5">
-              <div className="callout callout-warn text-[12.5px]">
-                <IconAlert size={15} />
-                <span>{t('Best-effort — the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.')}</span>
+            <dl className="status-list">
+              <div className="kv">
+                <dt>{t('Engine')}</dt>
+                <dd>
+                  TinyASR · {t('API')} {UPSTREAM.apiVersion} · {wasm.wasm ? (wasm.relaxedSimd ? t('relaxed SIMD') : t('SIMD')) : t('Unavailable')}
+                </dd>
               </div>
-            </div>
-          )}
-        </section>
-      </div>
+              <div className="kv">
+                <dt>{t('Threads in use')}</dt>
+                <dd>
+                  {typeof globalThis.crossOriginIsolated !== 'undefined' && globalThis.crossOriginIsolated
+                    ? `${Math.min(4, Math.max(1, navigator.hardwareConcurrency || 1))} ${t('threads')}`
+                    : t('single thread')}
+                </dd>
+              </div>
+              <div className="kv">
+                <dt>{t('Installed language packs')}</dt>
+                <dd>{offlinePacks.length}</dd>
+              </div>
+              <div className="kv">
+                <dt>{t('Browser storage')}</dt>
+                <dd>
+                  {storage?.supported ? `${formatBytes(storage.usage)} / ${formatBytes(storage.quota)}` : t('Unknown')}
+                  {installedModelsBytes > 0 ? ` · ${t('packs')}: ${formatBytes(installedModelsBytes)}` : ''}
+                </dd>
+              </div>
+              <div className="kv">
+                <dt>{t('Persistent storage')}</dt>
+                <dd>
+                  {persistent ? (
+                    <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--good)' }}>
+                      <span className="dot" /> {t('Granted')}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5" style={{ color: 'var(--warn)' }}>
+                      <IconAlert size={13} /> {t('Best-effort')}
+                    </span>
+                  )}
+                </dd>
+              </div>
+            </dl>
+            {!persistent && (
+              <div className="status-note">
+                <div className="callout callout-warn text-[12.5px]">
+                  <IconAlert size={15} />
+                  <span>{t('Best-effort — the browser may evict stored models and projects when disk space runs low. Keep exports or install the app for better retention.')}</span>
+                </div>
+              </div>
+            )}
+          </section>
 
-      <section className="mt-6 grid gap-4 md:grid-cols-2" aria-label={t('Why local')}>
-        <a href="#/models" className="card card-pad transition hover:shadow-md" style={{ display: 'block' }}>
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="eyebrow">{t('Models')}</div>
-              <div style={{ fontWeight: 650, marginTop: 3 }}>
-                {offlinePacks.length > 0
-                  ? `${offlinePacks.length} ${t('language packs ready')}`
-                  : t('Install a language pack')}
-              </div>
-              <div className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
+          <a href="#/models" className="card utility-link">
+            <span className="utility-icon">
+              <IconCube size={16} />
+            </span>
+            <span className="utility-copy">
+              <strong>
+                {offlinePacks.length > 0 ? `${offlinePacks.length} ${t('language packs ready')}` : t('Install a language pack')}
+              </strong>
+              <span>
                 {offlinePacks.length > 0
                   ? offlinePacks
-                      .slice(0, 5)
+                      .slice(0, 3)
                       .map((m) => m.langs.slice(0, 3).map((l) => languageName(l.code, settings.uiLang)).join(', '))
                       .join(' · ')
                   : t('Bundled packs cover Persian, English, Russian and Ukrainian. Install more from Models.')}
-              </div>
-            </div>
-            <span className="btn btn-secondary btn-sm">
-              {t('Manage models')}
-              <IconChevronRight size={14} />
+              </span>
             </span>
-          </div>
-        </a>
-        <a href="#/settings?s=diagnostics" className="card card-pad transition hover:shadow-md" style={{ display: 'block' }}>
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="eyebrow">{t('Engine')}</div>
-              <div style={{ fontWeight: 650, marginTop: 3 }}>
+            <IconChevronRight size={15} className="icon-dir utility-chevron" />
+          </a>
+          <a href="#/settings?s=diagnostics" className="card utility-link">
+            <span className="utility-icon">
+              <IconSettings size={16} />
+            </span>
+            <span className="utility-copy">
+              <strong>
                 {t('Engine info')}: {UPSTREAM.commit.slice(0, 7)}
-              </div>
-              <div className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-                {t('Capability report, event log and diagnostic copy for bug reports.')}
-              </div>
-            </div>
-            <span className="btn btn-secondary btn-sm">
-              {t('Diagnostics')}
-              <IconChevronRight size={14} />
+              </strong>
+              <span>{t('Capability report, event log and diagnostic copy for bug reports.')}</span>
             </span>
-          </div>
-        </a>
-      </section>
+            <IconChevronRight size={15} className="icon-dir utility-chevron" />
+          </a>
+        </aside>
+      </div>
+
+      <footer className="home-foot">
+        <span className="inline-flex items-center gap-2">
+          <IconLock size={13} />
+          {t('Audio is decoded and recognized inside this tab. There is no upload, no account and no API key.')}
+        </span>
+      </footer>
     </div>
   );
 }

@@ -183,7 +183,7 @@ export function AudioVideoPage() {
   const finished = jobs.filter((j) => j.status !== 'queued' && j.status !== 'running');
 
   return (
-    <div className="page" style={{ maxWidth: 1060 }}>
+    <div className="page av-page" style={{ maxWidth: 1060 }}>
       <div className="page-head">
         <div>
           <div className="eyebrow">{t('Audio & Video')}</div>
@@ -195,7 +195,7 @@ export function AudioVideoPage() {
       </div>
 
       {/* Options for files added next */}
-      <section className="card mb-4" aria-labelledby="job-options-title">
+      <section className="card av-options" aria-labelledby="job-options-title">
         <div className="card-head">
           <h2 id="job-options-title" className="card-title">
             {t('Transcription options')}
@@ -347,7 +347,7 @@ export function AudioVideoPage() {
       </div>
 
       {/* Queue */}
-      <section className="card mt-4" aria-labelledby="queue-title">
+      <section className="card av-queue" aria-labelledby="queue-title">
         <div className="card-head">
           <h2 id="queue-title" className="card-title">
             {t('Queue')}

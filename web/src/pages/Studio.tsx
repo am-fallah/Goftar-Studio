@@ -471,7 +471,7 @@ export function StudioPage({ projectId }: { projectId: string }) {
   const qualityLabel = t(project.config.quality === 'fast' ? 'Fast' : project.config.quality === 'accurate' ? 'Accurate' : 'Balanced');
 
   return (
-    <div className="page" style={{ maxWidth: 1260 }}>
+    <div className="page studio-page" style={{ maxWidth: 1280 }}>
       <div className="mb-3">
         <a href="#/projects" className="btn btn-ghost btn-sm" style={{ marginInlineStart: -8 }}>
           <IconArrowLeft size={14} />
@@ -479,7 +479,7 @@ export function StudioPage({ projectId }: { projectId: string }) {
         </a>
       </div>
 
-      <div className="page-head" style={{ marginBottom: 16, alignItems: 'flex-start' }}>
+      <div className="page-head studio-header">
         <div style={{ minWidth: 0, flex: '1 1 320px' }}>
           <input
             className="project-title-input"
@@ -514,7 +514,7 @@ export function StudioPage({ projectId }: { projectId: string }) {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="studio-actions">
           <Button
             variant="secondary"
             onClick={() => {
@@ -616,8 +616,8 @@ export function StudioPage({ projectId }: { projectId: string }) {
       )}
 
       <div className="studio-grid">
-        <div className="grid gap-3" style={{ minWidth: 0 }}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="studio-main">
+          <div className="studio-toolbar">
             <Segmented
               ariaLabel={t('View')}
               value={tab}
@@ -640,7 +640,7 @@ export function StudioPage({ projectId }: { projectId: string }) {
           )}
         </div>
 
-        <aside className="grid gap-4" style={{ minWidth: 0 }}>
+        <aside className="studio-side">
           <MediaPlayer
             project={project}
             mediaUrl={mediaUrl}

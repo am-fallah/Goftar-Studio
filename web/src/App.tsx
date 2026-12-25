@@ -29,7 +29,7 @@ import { SettingsPage } from './pages/Settings';
 import { PrivacyPage } from './pages/Privacy';
 import { LicensesPage } from './pages/Licenses';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '2.0.0';
 
 type NavKey = 'home' | 'live' | 'audio' | 'projects' | 'models' | 'settings';
 
@@ -63,10 +63,24 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const mainRef = useRef<HTMLElement>(null);
 
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
+
   // Close the mobile drawer whenever the route changes.
   useEffect(() => {
     setMenuOpen(false);
   }, [route.name, route.name === 'project' ? route.id : '', route.name === 'settings' ? route.section : '']);
+
+  // Escape closes the mobile drawer and returns focus to the menu button.
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setMenuOpen(false);
+      menuBtnRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
 
   // Offline / online toasts (only after the first render so the initial state does not toast).
   const wasOnline = useRef(online);
@@ -142,12 +156,7 @@ export function App() {
     <div className="app-shell" dir={settings.uiLang === 'fa' ? 'rtl' : 'ltr'}>
       <button
         type="button"
-        className="sr-only"
-        style={{ position: 'fixed', zIndex: 300 }}
-        onFocus={(e) => {
-          e.currentTarget.classList.remove('sr-only');
-        }}
-        onBlur={(e) => e.currentTarget.classList.add('sr-only')}
+        className="skip-link"
         onClick={() => {
           mainRef.current?.focus();
           mainRef.current?.scrollIntoView();
@@ -164,51 +173,68 @@ export function App() {
             <div className="brand-name">Goftar Studio</div>
             <div className="brand-sub">{settings.uiLang === 'fa' ? 'گفتار · گفتار به متن محلی' : 'Local speech to text'}</div>
           </div>
-          <button type="button" className="btn btn-ghost btn-icon btn-sm md:hidden" aria-label={t('Close menu')} onClick={() => setMenuOpen(false)}>
+          <span className="brand-edition" aria-hidden="true">2.0</span>
+          <button type="button" className="btn btn-ghost btn-icon btn-sm drawer-close" aria-label={t('Close menu')} onClick={() => setMenuOpen(false)}>
             <IconX size={16} />
           </button>
         </div>
 
-        <nav className="grid gap-1" aria-label="Main">
-          {nav.map((item) => (
-            <a
-              key={item.key}
-              href={item.href}
-              className="nav-item"
-              aria-current={active === item.key ? 'page' : undefined}
-              onClick={() => setMenuOpen(false)}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-              {item.badge && (
-                <span
-                  className="nav-badge"
-                  style={item.badge === '●' ? { background: '#e5484d', padding: '2px 6px' } : undefined}
-                  aria-label={item.key === 'live' ? t('Live') : undefined}
-                >
-                  {item.badge}
-                </span>
-              )}
-            </a>
-          ))}
+        <nav className="nav-stack" aria-label="Main">
+          <div className="nav-label">{t('Workspace')}</div>
+          <div className="nav-list">
+            {nav.slice(0, 4).map((item) => (
+              <a
+                key={item.key}
+                href={item.href}
+                className="nav-item"
+                aria-current={active === item.key ? 'page' : undefined}
+                onClick={() => setMenuOpen(false)}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+                {item.badge && (
+                  <span className={`nav-badge${item.badge === '●' ? ' nav-badge-live' : ''}`} aria-label={item.key === 'live' ? t('Live') : undefined}>
+                    {item.badge}
+                  </span>
+                )}
+              </a>
+            ))}
+          </div>
+          <div className="nav-label nav-label-spaced">{t('System')}</div>
+          <div className="nav-list">
+            {nav.slice(4).map((item) => (
+              <a
+                key={item.key}
+                href={item.href}
+                className="nav-item"
+                aria-current={active === item.key ? 'page' : undefined}
+                onClick={() => setMenuOpen(false)}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </a>
+            ))}
+          </div>
         </nav>
 
         <div className="sidebar-foot">
           <div className="privacy-pill">
-            <IconLock size={16} />
+            <span className="privacy-pill-icon">
+              <IconLock size={14} />
+            </span>
             <div>
               <strong>{t('100% on-device')}</strong>
               {t('Nothing leaves this browser.')}{' '}
-              <a href="#/privacy" style={{ textDecoration: 'underline', textUnderlineOffset: 2 }} onClick={() => setMenuOpen(false)}>
+              <a href="#/privacy" onClick={() => setMenuOpen(false)}>
                 {t('Privacy')}
               </a>
             </div>
           </div>
-          <div className="flex items-center justify-between px-1.5 text-xs" style={{ color: 'var(--muted)' }}>
+          <div className="sidebar-meta">
             <span>
               {t('Version')} {APP_VERSION} · GPL-3.0
             </span>
-            <a href="#/licenses" className="hover:underline" onClick={() => setMenuOpen(false)}>
+            <a href="#/licenses" onClick={() => setMenuOpen(false)}>
               {t('Licenses')}
             </a>
           </div>
@@ -217,12 +243,12 @@ export function App() {
 
       <div className="main-col">
         <header className="mobile-topbar">
-          <button type="button" className="btn btn-ghost btn-icon" aria-label={t('Open menu')} aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
+          <button ref={menuBtnRef} type="button" className="btn btn-ghost btn-icon" aria-label={t('Open menu')} aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>
             <IconMenu size={19} />
           </button>
           <Logo size={26} />
-          <span style={{ fontWeight: 700, fontSize: 15 }}>Goftar Studio</span>
-          <span style={{ marginInlineStart: 'auto' }} className={`badge ${online ? 'badge-good' : 'badge-warn'}`}>
+          <span className="mobile-topbar-title">Goftar Studio</span>
+          <span className={`badge mobile-topbar-badge ${online ? 'badge-good' : 'badge-warn'}`}>
             <span className="dot" />
             {online ? t('100% on-device') : t('Offline')}
           </span>

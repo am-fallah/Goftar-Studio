@@ -10,6 +10,8 @@ type Dict = Record<string, string>;
 const fa: Dict = {
   // Navigation / shell
   'Home': 'خانه',
+  'Workspace': 'فضای کار',
+  'Quick actions': 'اقدام‌های سریع',
   'Live': 'زنده',
   'Audio & Video': 'صدا و ویدیو',
   'Projects': 'پروژه‌ها',

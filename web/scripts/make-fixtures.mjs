@@ -25,7 +25,7 @@ const opt = (name, fallback) => {
 };
 const only = opt('--only', 'all');
 const force = argv.includes('--force');
-const base = opt('--base', process.env.E2E_BASE_URL ?? 'http://127.0.0.1:4173').replace(/\/+$/, '');
+const base = opt('--base', process.env.E2E_BASE_URL ?? 'http://127.0.0.1:4174').replace(/\/+$/, '');
 const want = (k) => only === 'all' || only === k;
 
 const SOURCES = ['fa-scientists', 'fa-competition', 'en-satellite', 'en-islands'];

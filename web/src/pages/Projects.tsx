@@ -211,7 +211,7 @@ export function ProjectsPage() {
       )}
 
       {rows.length > 0 && (
-        <div className="mb-4 flex flex-wrap items-center gap-2.5">
+        <div className="projects-toolbar">
           <div className="search-field" style={{ flex: '1 1 240px', maxWidth: 380 }}>
             <IconSearch size={15} />
             <input
@@ -297,7 +297,7 @@ export function ProjectsPage() {
         </div>
       )}
 
-      <div className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs" style={{ borderColor: 'var(--line)', color: 'var(--muted)' }}>
+      <div className="projects-foot">
         <span className="inline-flex items-center gap-2">
           <IconLock size={14} />
           {t('Projects and models are stored only in this browser profile. Nothing is uploaded.')}

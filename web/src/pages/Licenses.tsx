@@ -118,13 +118,13 @@ export function LicensesPage() {
           </p>
           <ul className="mt-2 grid gap-1 text-sm">
             <li>
-              <a href="/source/goftar-studio-1.0.0-source.tar.gz" className="underline mono text-xs">goftar-studio-1.0.0-source.tar.gz</a>
+              <a href="/source/goftar-studio-2.0.0-source.tar.gz" className="underline mono text-xs">goftar-studio-2.0.0-source.tar.gz</a>
             </li>
             <li>
-              <a href="/source/goftar-studio-1.0.0-runtime-models.tar.gz" className="underline mono text-xs">goftar-studio-1.0.0-runtime-models.tar.gz</a>
+              <a href="/source/goftar-studio-2.0.0-runtime-models.tar.gz" className="underline mono text-xs">goftar-studio-2.0.0-runtime-models.tar.gz</a>
             </li>
             <li>
-              <a href="/source/goftar-studio-1.0.0-ffmpeg.tar.gz" className="underline mono text-xs">goftar-studio-1.0.0-ffmpeg.tar.gz</a>
+              <a href="/source/goftar-studio-2.0.0-ffmpeg.tar.gz" className="underline mono text-xs">goftar-studio-2.0.0-ffmpeg.tar.gz</a>
             </li>
             <li>
               <a href="/source/README.txt" className="underline mono text-xs">README.txt</a> ·{' '}

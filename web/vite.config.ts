@@ -12,9 +12,9 @@ const isolationHeaders: Record<string, string> = {
 };
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), pwaPlugin({ runtimeCacheKey: '1' })],
+  plugins: [react(), tailwindcss(), pwaPlugin({ runtimeCacheKey: '2' })],
   server: { headers: isolationHeaders, host: '127.0.0.1', port: 5173 },
-  preview: { headers: isolationHeaders, host: '127.0.0.1', port: 4173 },
+  preview: { headers: isolationHeaders, host: '127.0.0.1', port: 4174 },
   // @ffmpeg/ffmpeg creates its own module worker via `new Worker(new URL('./worker.js', import.meta.url))`.
   // Excluding it from dependency pre-bundling lets Vite handle that worker correctly.
   optimizeDeps: { exclude: ['@ffmpeg/ffmpeg'] },

@@ -33,7 +33,7 @@ export function applyDocumentSettings(s: Settings): void {
   root.dir = s.uiLang === 'fa' ? 'rtl' : 'ltr';
   root.dataset.theme = s.theme;
   root.style.colorScheme = dark ? 'dark' : 'light';
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0e0f11' : '#faf9f7');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#111113' : '#F5F5F7');
 }
 
 export function setSettings(patch: Partial<Settings>): void {

@@ -30,14 +30,14 @@ test('theme: Dark / Light / System switch the palette immediately, persist in lo
   await expect(html).toHaveAttribute('data-theme', 'system');
   await expect(themeGroup.getByRole('button', { name: 'System' })).toHaveAttribute('aria-pressed', 'true');
   const lightBg = await bodyBg(page);
-  expect(lightBg).toBe('rgb(247, 246, 243)'); // #f7f6f3
+  expect(lightBg).toBe('rgb(245, 245, 247)'); // #f5f5f7
 
   // Dark: attribute, palette and persistence.
   await pick(page, 'Theme', 'Dark');
   await expect(html).toHaveAttribute('data-theme', 'dark');
   await expect(themeGroup.getByRole('button', { name: 'Dark' })).toHaveAttribute('aria-pressed', 'true');
   const darkBg = await bodyBg(page);
-  expect(darkBg).toBe('rgb(13, 14, 17)'); // #0d0e11
+  expect(darkBg).toBe('rgb(17, 17, 19)'); // #111113
   expect(darkBg).not.toBe(lightBg);
   expect((await storedSettings(page)).theme).toBe('dark');
   // The text color also flips (light text on a dark background).

@@ -42,7 +42,7 @@ node scripts/make-fixtures.mjs [--only audio|long|video] [--force] [--base <url>
 | `video-fa.mkv` | Same streams in Matroska. | `video.spec.ts` (FFmpeg fallback path) |
 | `meeting-2tracks.mkv` | Matroska with two audio tracks: track 0 silence tagged `eng` (default), track 1 the Persian speech tagged `fas`. | `video.spec.ts` (audio-track picker) |
 
-The `video` and `long` targets need the preview server (`npm run preview`, default `http://127.0.0.1:4173`) to be
+The `video` and `long` targets need the preview server (`npm run preview`, default `http://127.0.0.1:4174`) to be
 running for the browser-based FFmpeg encoding; `--only audio` is pure Node. No system FFmpeg is required.
 
 ## Adding a fixture

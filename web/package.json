@@ -1,8 +1,8 @@
 {
   "name": "goftar-studio",
   "private": true,
-  "version": "1.0.0",
-  "description": "Goftar Studio — a local-first, browser-based speech-to-text studio powered by Telegram's TinyASR (WebAssembly).",
+  "version": "2.0.0",
+  "description": "Goftar Studio 2.0 (Graphite) — a local-first, browser-based speech-to-text studio powered by Telegram's TinyASR (WebAssembly).",
   "license": "GPL-3.0-or-later",
   "type": "module",
   "engines": {
@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "vite --port 5173",
     "build": "npm run typecheck && vite build",
-    "preview": "vite preview --port 4173 --strictPort",
+    "preview": "vite preview --port 4174 --strictPort",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",

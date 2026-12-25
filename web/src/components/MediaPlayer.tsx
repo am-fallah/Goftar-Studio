@@ -211,7 +211,7 @@ export function MediaPlayer({ project, mediaUrl, mediaLoading, onAttach, attachi
   const showAttach = !mediaUrl && !mediaLoading;
 
   return (
-    <div className="card player-card" onKeyDown={onKeyDown} tabIndex={-1}>
+    <div className="card player-card" onKeyDown={onKeyDown} tabIndex={-1} aria-label={t('Player')}>
       <div className="player-media">
         {mediaUrl && isVideo && !failed ? (
           <>

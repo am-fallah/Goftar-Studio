@@ -94,7 +94,7 @@ export function CueEditor({ project, onChange, activeTime, onSeek }: CueEditorPr
 
   return (
     <div className="card" style={{ overflow: 'visible' }}>
-      <div className="cue-toolbar" style={{ borderRadius: '16px 16px 0 0' }}>
+      <div className="cue-toolbar">
         <div className="flex flex-wrap items-center gap-2" style={{ marginInlineEnd: 'auto' }}>
           <span className={`badge ${custom ? 'badge-warn' : 'badge-accent'}`}>
             <IconSubtitles size={12} />

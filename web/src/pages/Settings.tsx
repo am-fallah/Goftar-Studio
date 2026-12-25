@@ -64,7 +64,7 @@ const SECTIONS: Array<{ key: SectionKey; label: string }> = [
   { key: 'about', label: 'About' },
 ];
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '2.0.0';
 
 function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -79,7 +79,7 @@ export function SettingsPage({ section }: { section?: string }) {
   const go = (key: SectionKey) => navigate(`/settings?s=${key}`);
 
   return (
-    <div className="page" style={{ maxWidth: 1080 }}>
+    <div className="page settings-page" style={{ maxWidth: 1080 }}>
       <div className="page-head">
         <div>
           <div className="eyebrow">{t('Settings')}</div>

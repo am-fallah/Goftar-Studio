@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:4173';
+const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:4174';
 const fakeMic = process.env.E2E_MIC_WAV ?? path.join(root, 'tests/fixtures/generated/fa-scientists.pcm16.wav');
 
 export default defineConfig({

@@ -216,7 +216,7 @@ export function ModelsPage() {
   const pendingRemote = modelSources(ASR_MODELS[0], settings);
 
   return (
-    <div className="page" style={{ maxWidth: 1080 }}>
+    <div className="page models-page" style={{ maxWidth: 1080 }}>
       <div className="page-head">
         <div>
           <div className="eyebrow">{t('Models')}</div>

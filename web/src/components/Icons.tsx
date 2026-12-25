@@ -295,17 +295,21 @@ export const IconGrip = (p: P) => (
   </Svg>
 );
 
+// Graphite brand mark: a machined graphite tile carrying a six-stroke speech waveform.
+// The centre stroke is the single Goftar blue accent; no gradients, no purple.
 export function Logo({ size = 28 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <defs>
-        <linearGradient id="goftar-logo-g" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#6b6ef0" />
-          <stop offset="1" stopColor="#3f3fb8" />
-        </linearGradient>
-      </defs>
-      <rect width="32" height="32" rx="9" fill="url(#goftar-logo-g)" />
-      <path d="M8 16.5h2.2l1.6-5.2 2.6 9.6 2.2-7 1.4 2.6H24" fill="none" stroke="#fff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+      <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="8.25" fill="#1C1C20" />
+      <rect x="0.75" y="0.75" width="30.5" height="30.5" rx="8.25" fill="none" stroke="rgba(255,255,255,0.16)" strokeWidth="1.2" />
+      <g fill="none" strokeLinecap="round" strokeWidth="2.3">
+        <path d="M6.6 16v0" stroke="#F4F4F5" />
+        <path d="M10.3 13.4v5.2" stroke="#F4F4F5" />
+        <path d="M14 9.4v13.2" stroke="#5E9BFF" />
+        <path d="M17.7 11.8v8.4" stroke="#F4F4F5" />
+        <path d="M21.4 14.1v3.8" stroke="#F4F4F5" />
+        <path d="M25.1 15.3v1.4" stroke="#F4F4F5" />
+      </g>
     </svg>
   );
 }

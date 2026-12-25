@@ -115,12 +115,7 @@ export function ExportDialog({
                 aria-checked={opts.format === f.value}
                 title={t(f.hint)}
                 onClick={() => patch({ format: f.value })}
-                className="btn btn-sm"
-                style={
-                  opts.format === f.value
-                    ? { background: 'var(--accent)', color: 'var(--accent-ink)', borderColor: 'transparent' }
-                    : { background: 'var(--surface)', borderColor: 'var(--line-strong)' }
-                }
+                className="btn btn-sm format-chip"
               >
                 {f.label}
               </button>
