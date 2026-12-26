@@ -41,7 +41,7 @@ enum LiveStatus: String {
 }
 
 enum JobStatus: String {
-    case queued, decoding, detecting, transcribing, done, failed, cancelled
+    case queued, choosing, decoding, detecting, transcribing, done, failed, cancelled
     var key: String { "media.\(rawValue)" }
     var isActive: Bool { self == .decoding || self == .detecting || self == .transcribing }
 }
@@ -67,6 +67,9 @@ struct MediaJob: Identifiable {
     var modelId: String = ""
     var language: String? = nil
     var usedFFmpeg: Bool = false
+    var keepSource = true
+    var quality: QualityMode = .balanced
+    var autoDetect = true
 }
 
 struct ToastMessage: Identifiable, Equatable {
@@ -463,11 +466,17 @@ final class AppState: ObservableObject {
     }
 
     func deleteProject(_ id: String) {
-        if let p = projects.first(where: { $0.id == id }), let media = p.mediaPath, media.hasPrefix(AppPaths.mediaDir.path) {
-            try? FileManager.default.removeItem(atPath: media)
-        }
+        let media = projects.first { $0.id == id }?.mediaPath
         do {
             try projectStore.delete(id)
+            // Duplicated and restored projects may still own the same audio.
+            if let media, !projects.contains(where: { $0.id != id && $0.mediaPath == media }) {
+                let file = URL(fileURLWithPath: media).standardizedFileURL
+                if file.deletingLastPathComponent().path == AppPaths.mediaDir.standardizedFileURL.path,
+                   (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    try? FileManager.default.removeItem(at: file)
+                }
+            }
             if selectedProjectID == id { selectedProjectID = nil }
             refreshProjects()
             showToast(t("library.deleteDone"))
@@ -1083,21 +1092,14 @@ final class AppState: ObservableObject {
         for source in urls {
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: source.path, isDirectory: &isDir), !isDir.boolValue else { continue }
-            try? AppPaths.ensure()
-            let ext = source.pathExtension.lowercased()
-            let dest = AppPaths.mediaDir.appendingPathComponent("\(UUID().uuidString).\(ext.isEmpty ? "media" : ext)")
-            var url = source
-            if settings.keepSourceMedia, source.path != dest.path, (try? FileManager.default.copyItem(at: source, to: dest)) != nil { url = dest }
-            let attrs = try? FileManager.default.attributesOfItem(atPath: source.path)
-            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
-            let videoExts: Set<String> = ["mp4", "mov", "m4v", "mkv", "avi", "webm", "ts", "mts", "m2ts", "flv", "wmv", "mpg", "mpeg", "vob"]
-            var job = MediaJob(name: source.lastPathComponent, url: url, kind: videoExts.contains(ext) ? .video : .audio, container: ext.isEmpty ? "AUDIO" : ext.uppercased(), size: size)
+            guard source.isFileURL, let values = try? source.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true else { continue }
+            var job = MediaJob(name: source.lastPathComponent, url: source, kind: .audio,
+                               container: source.pathExtension.uppercased(), size: Int64(values.fileSize ?? 0))
             job.modelId = settings.lastModel
-            job.streams = AudioDecoder.probe(url: url)
-            let def = job.streams.first(where: { $0.defaultValue }) ?? job.streams.first
-            job.selectedStreamID = job.streams.count > 1 ? def?.id : nil
+            job.quality = settings.defaultQuality
+            job.autoDetect = settings.autoDetectLanguage
+            job.keepSource = settings.keepSourceMedia
             jobs.append(job); added += 1
         }
         if added > 0 {
@@ -1115,7 +1117,7 @@ final class AppState: ObservableObject {
         guard processingTask == nil else { return }
         processingTask = Task { [weak self] in
             guard let self = self else { return }
-            while let next = self.jobs.first(where: { $0.status == .queued }) {
+            while !Task.isCancelled, let next = self.jobs.first(where: { $0.status == .queued }) {
                 self.queueProcessing = true
                 await self.processJob(next.id)
             }
@@ -1127,19 +1129,40 @@ final class AppState: ObservableObject {
     private func processJob(_ id: UUID) async {
         guard let job = jobs.first(where: { $0.id == id }) else { return }
         let url = job.url
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         updateJob(id) { $0.status = .decoding; $0.progress = 0.03; $0.error = nil; $0.detail = self.t("media.decoding") }
-        let token = CancelToken(); decodeToken = token
+        let token = CancelToken()
+        decodeToken = token
         defer { decodeToken = nil }
         do {
-            let decoded = try await AudioDecoder.decode(url: url, streamIndex: job.selectedStreamID, token: token)
-            if Task.isCancelled || jobs.first(where: { $0.id == id })?.status == .cancelled { return }
+            let inspection = try await AudioDecoder.inspect(url: url, token: token)
+            guard !token.isCancelled else { return }
+            let needsChoice = inspection.streams.count > 1 && job.selectedStreamID == nil
+            updateJob(id) { j in
+                j.container = inspection.container
+                j.kind = inspection.video ? .video : .audio
+                if inspection.duration > 0 { j.duration = inspection.duration }
+                j.streams = inspection.streams
+                if needsChoice {
+                    j.status = .choosing
+                    j.progress = 0
+                    j.selectedStreamID = inspection.preferred?.id
+                }
+            }
+            // Let other queued jobs advance while the user chooses the track.
+            if needsChoice { return }
+            let decoded = try await AudioDecoder.decode(url: url, streamIndex: job.selectedStreamID, token: token, inspection: inspection)
+            if token.isCancelled { return }
             updateJob(id) { j in
                 j.duration = decoded.duration; j.container = decoded.container; j.usedFFmpeg = decoded.usedFFmpeg
-                if j.streams.isEmpty { j.streams = decoded.streams }
+                j.streams = decoded.streams
+                j.selectedStreamID = decoded.streamIndex
                 j.status = .detecting; j.progress = 0.07; j.detail = self.t("media.detecting")
             }
             var waitedProvision = 0
-            while modelsProvisioning && waitedProvision < 100 { try? await Task.sleep(nanoseconds: 100_000_000); waitedProvision += 1 }
+            while modelsProvisioning && waitedProvision < 100 && !token.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000); waitedProvision += 1 }
+            guard !token.isCancelled else { return }
             if installedModels.isEmpty { refreshModels() }
             var modelId = job.modelId.isEmpty ? settings.lastModel : job.modelId
             if !installedModels.contains(where: { $0.id == modelId }) { modelId = installedModels.first?.id ?? "fa" }
@@ -1147,9 +1170,9 @@ final class AppState: ObservableObject {
             var language: String? = nil
             var detected: String? = nil
             var confidence: Double? = nil
-            if settings.autoDetectLanguage {
+            if job.autoDetect {
                 let candidates = languageCandidates(for: modelId)
-                let sample = Array(decoded.samples.prefix(480_000))
+                let sample = try decoded.pcm.read(0..<min(480_000, decoded.pcm.count))
                 if let det = try? await engine.detectLanguage(pcm: sample, candidates: candidates), det.probability >= 0.3 {
                     let lang = det.language
                     detected = lang; confidence = Double(det.probability)
@@ -1158,47 +1181,61 @@ final class AppState: ObservableObject {
                     }
                 }
             }
+            guard !token.isCancelled else { return }
             if language == nil { language = Catalog.shared.model(modelId)?.langs.first?.code ?? "fa" }
             guard let lang = language else { throw EngineError("The selected language pack has no languages.") }
             updateJob(id) { j in
                 j.modelId = modelId; j.language = lang; j.status = .transcribing; j.progress = 0.08; j.detail = self.t("media.transcribing")
             }
             _ = try await engine.loadModel(modelId)
+            guard !token.isCancelled else { return }
             engineLoaded = engine.loadedModelIDs()
             let t0 = Date()
-            let result = try await engine.transcribeFile(modelId: modelId, language: lang, beam: settings.defaultQuality.beam, pcm: decoded.samples, progress: { frac, pos in
+            let result = try await engine.transcribeFile(modelId: modelId, language: lang, beam: job.quality.beam, source: decoded.pcm, token: token, progress: { frac, pos in
                 let elapsed = Date().timeIntervalSince(t0)
                 Task { @MainActor [weak self] in
                     self?.updateJob(id) { j in
-                        guard j.status == .transcribing else { return }
+                        guard !token.isCancelled, j.status == .transcribing else { return }
                         j.progress = min(0.99, 0.08 + 0.91 * frac)
                         j.rtf = pos > 0.05 ? elapsed / pos : 0
                         j.eta = j.rtf > 0 ? max(0, (decoded.duration - pos) * j.rtf) : 0
                     }
                 }
             })
-            if jobs.first(where: { $0.id == id })?.status == .cancelled { return }
+            guard !token.isCancelled else { return }
+            let managed = job.keepSource ? try await ManagedMedia.copy(url, token: token) : nil
+            var committed = false
+            defer { if !committed, let managed { try? FileManager.default.removeItem(at: managed) } }
+            guard !token.isCancelled else { return }
             let segments = result.segments
             let stamp = Date()
             let baseName = (job.name as NSString).deletingPathExtension
-            let project = Project(
+            var project = Project(
                 name: baseName.isEmpty ? job.name : baseName,
-                createdAt: stamp, updatedAt: stamp, kind: job.kind, sourceName: job.name, sourcePath: nil, mediaPath: url.path,
+                createdAt: stamp, updatedAt: stamp, kind: decoded.inspection.video ? .video : .audio, sourceName: job.name, sourcePath: nil, mediaPath: (managed ?? url).path,
                 duration: decoded.duration, language: LanguageInfo(asr: result.language.isEmpty ? lang : result.language, detected: detected, confidence: confidence),
-                modelId: modelId, quality: settings.defaultQuality, refined: true, offset: 0, segments: segments, cues: nil,
+                modelId: modelId, quality: job.quality, refined: true, offset: 0, segments: segments, cues: nil,
                 cueSettings: settings.cueSettings, status: .ready, snippet: makeSnippet(segments)
             )
+            if decoded.streams.count > 1 {
+                project.mediaAudioIndex = decoded.streams.first { $0.id == decoded.streamIndex }?.audioIndex
+            }
             try projectStore.save(project)
+            committed = true
             updateJob(id) { j in
                 j.status = .done; j.progress = 1; j.projectID = project.id; j.words = result.words.filter { !$0.isBreakToken }.count; j.eta = 0
                 j.detail = String(format: "%.2f× · %.2f s", result.rtf, result.elapsedMs / 1000.0)
             }
+            flushSave()
             refreshProjects()
         } catch is CancellationError {
+            guard !token.isCancelled else { return }
             updateJob(id) { if $0.status != .cancelled { $0.status = .cancelled; $0.detail = self.t("media.cancelled") } }
         } catch AudioError.cancelled {
+            guard !token.isCancelled else { return }
             updateJob(id) { $0.status = .cancelled; $0.detail = self.t("media.cancelled") }
         } catch {
+            guard !token.isCancelled else { return }
             updateJob(id) { j in
                 if j.status != .cancelled { j.status = .failed; j.error = error.localizedDescription }
             }
@@ -1207,20 +1244,19 @@ final class AppState: ObservableObject {
 
     func cancelJob(_ id: UUID) {
         guard let job = jobs.first(where: { $0.id == id }) else { return }
-        if job.status == .queued {
+        if job.status == .queued || job.status == .choosing {
             updateJob(id) { $0.status = .cancelled; $0.detail = self.t("media.cancelled") }
             return
         }
         guard job.status.isActive else { return }
         decodeToken?.cancel()
-        engine.cancelCurrentTranscription()
         updateJob(id) { $0.status = .cancelled; $0.detail = self.t("media.cancelled") }
     }
 
     func retryJob(_ id: UUID) {
         updateJob(id) { j in
             guard j.status == .failed || j.status == .cancelled else { return }
-            j.status = .queued; j.progress = 0; j.error = nil; j.projectID = nil; j.words = 0; j.eta = 0; j.rtf = 0; j.detail = ""
+            j.status = .queued; j.selectedStreamID = nil; j.progress = 0; j.error = nil; j.projectID = nil; j.words = 0; j.eta = 0; j.rtf = 0; j.detail = ""
         }
         startQueueIfNeeded()
     }
@@ -1238,7 +1274,22 @@ final class AppState: ObservableObject {
     }
 
     func setJobStream(_ id: UUID, stream: AudioStreamInfo) {
-        updateJob(id) { $0.selectedStreamID = stream.id }
+        updateJob(id) { job in
+            if job.status == .choosing && stream.decodable { job.selectedStreamID = stream.id }
+        }
+    }
+
+    func confirmTrack(_ id: UUID) {
+        updateJob(id) { j in
+            guard j.status == .choosing, j.streams.contains(where: { $0.id == j.selectedStreamID && $0.decodable }) else { return }
+            j.status = .queued
+        }
+        startQueueIfNeeded()
+    }
+
+    func stopMediaOnQuit() {
+        decodeToken?.cancel()
+        processingTask?.cancel()
     }
 
     var activeJobCount: Int { jobs.filter { $0.status.isActive || $0.status == .queued }.count }
@@ -1424,7 +1475,7 @@ final class AppState: ObservableObject {
         report += "Loaded models: \(engineLoaded.sorted().joined(separator: ", "))\n"
         report += "Persistence: SQLite at \(AppPaths.databaseURL.path); \(projects.count) projects, \(projectStore.editedSegmentCount()) edited segments\n"
         report += "Language packs checked at: \(updateCache.map { Format.dateTime($0.checkedAt, settings.uiLanguage) } ?? t("models.never"))\n"
-        report += "FFmpeg fallback: \(AudioDecoder.ffmpegPath() ?? "not installed")\n"
+        report += "Local media reader: \(AudioDecoder.bundledReaderAvailable ? "FFmpeg 9.1" : "unavailable")\n"
         diagnosticReport = report
     }
 

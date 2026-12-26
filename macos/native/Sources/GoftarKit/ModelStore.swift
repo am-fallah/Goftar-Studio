@@ -243,7 +243,7 @@ public final class ModelStore: @unchecked Sendable {
         try provisionHelper("tinylid.bin", progress: progress)
         var installed: [String] = []
         for id in ["fa", "en-ru-uk"] {
-            if let meta = try readMeta(id), fm.fileExists(atPath: AppPaths.modelPath(id).path), meta.catalogVerified {
+            if let meta = readMeta(id), fm.fileExists(atPath: AppPaths.modelPath(id).path), meta.catalogVerified {
                 installed.append(id)
                 continue
             }

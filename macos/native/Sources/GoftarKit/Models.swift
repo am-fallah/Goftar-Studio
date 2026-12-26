@@ -123,6 +123,8 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     public var sourceName: String
     public var sourcePath: String?
     public var mediaPath: String?
+    /// One-based audio ordinal for projects that required track selection.
+    public var mediaAudioIndex: Int?
     public var duration: Double
     public var language: LanguageInfo
     public var modelId: String

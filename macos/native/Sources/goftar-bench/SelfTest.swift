@@ -2,6 +2,7 @@
 import Foundation
 import GoftarKit
 import CTinyASR
+import os
 
 enum SelfTest {
     static func check(_ cond: Bool, _ name: String, _ detail: String = "") throws {
@@ -11,6 +12,9 @@ enum SelfTest {
     nonisolated(unsafe) static var results: [[String: Any]] = []
 
     static func run() async throws {
+        guard let path = ProcessInfo.processInfo.environment["GOFTAR_SUPPORT_DIR"], !path.isEmpty else {
+            throw EngineError("Self-tests require an isolated GOFTAR_SUPPORT_DIR.")
+        }
         results = []
         let store = ModelStore.shared
         let engine = AsrEngine.shared
@@ -44,13 +48,35 @@ enum SelfTest {
         let env = ProcessInfo.processInfo.environment
         if let faWav = env["GOFTAR_TEST_FA_WAV"], FileManager.default.fileExists(atPath: faWav) {
             let wav = try WAVFile.read(url: URL(fileURLWithPath: faWav))
-            var lastProgress = 0.0
-            let res = try await engine.transcribeFile(modelId: "fa", language: "fa", beam: 2, pcm: wav.samples, progress: { p, _ in lastProgress = max(lastProgress, p) })
+            let progress = OSAllocatedUnfairLock(initialState: 0.0)
+            let res = try await engine.transcribeFile(modelId: "fa", language: "fa", beam: 2, pcm: wav.samples, progress: { p, _ in
+                progress.withLock { $0 = max($0, p) }
+            })
+            let lastProgress = progress.withLock { $0 }
             let resText = res.segments.map { $0.text }.joined(separator: "\n\n")
             try check(!res.segments.isEmpty && resText.count > 5, "Persian file transcription", resText)
             try check(lastProgress > 0.99, "file progress reached completion", String(format: "%.2f", lastProgress))
             try check(res.rtf > 0 && res.rtf < 1, "Persian RTF", String(format: "%.4f", res.rtf))
             try check(res.words.contains { $0.end > $0.start }, "word timestamps present", "\(res.words.count) words")
+
+            let decoded = try await AudioDecoder.decode(url: URL(fileURLWithPath: faWav))
+            let source = decoded.pcm
+            let end = try source.read((source.count - 128)..<source.count)
+            let start = try source.read(0..<128)
+            try check(source.count == wav.samples.count && start == Array(wav.samples.prefix(128)) && end == Array(wav.samples.suffix(128)), "anonymous PCM spool preserves samples and supports random reads")
+            try check((try? source.read(-1..<2)) == nil && (try? source.read(0..<(source.count + 1))) == nil, "PCM reads reject invalid ranges")
+            let spooled = try await engine.transcribeFile(modelId: "fa", language: "fa", beam: 2, source: source)
+            try check(spooled.segments.map(\.text) == res.segments.map(\.text) &&
+                      spooled.words.map(\.start) == res.words.map(\.start) &&
+                      spooled.words.map(\.end) == res.words.map(\.end), "spooled and in-memory transcription agree on text and timings")
+            let stopped = CancelToken()
+            stopped.cancel()
+            do {
+                _ = try await AudioDecoder.decode(url: URL(fileURLWithPath: faWav), token: stopped)
+                try check(false, "decode respects pre-cancelled jobs")
+            } catch AudioError.cancelled {
+                try check(true, "decode respects pre-cancelled jobs")
+            }
 
             let lid = try await engine.detectLanguage(pcm: wav.samples, candidates: "fa,en,ar,ru")
             try check(lid?.language == "fa" && (lid?.probability ?? 0) > 0.5, "TinyLID detects Persian", String(format: "%@ %.3f", lid?.language ?? "nil", lid?.probability ?? 0))
@@ -131,6 +157,13 @@ enum SelfTest {
         try check(loadedProject?.cursorSettingsMatch(editedProj) == true, "cue settings persisted")
         try check(pstore.editedSegmentCount() >= 1, "edited segment counter", "\(pstore.editedSegmentCount())")
         try check(pstore.all().contains { $0.id == editedProj.id }, "project listed")
+        try check(loadedProject?.mediaAudioIndex == nil, "legacy projects have no forced audio track")
+        editedProj.mediaAudioIndex = 2
+        try pstore.save(editedProj)
+        try check(try pstore.load(editedProj.id)?.mediaAudioIndex == 2, "audio selection survives a SQLite round trip")
+        editedProj.mediaAudioIndex = nil
+        try pstore.save(editedProj)
+        try check(try pstore.load(editedProj.id)?.mediaAudioIndex == nil, "cleared audio selection does not resurface")
         try pstore.delete(editedProj.id)
         try check(try pstore.load(editedProj.id) == nil, "project delete cascades segments")
 

@@ -35,7 +35,6 @@ public final class ProjectStore: @unchecked Sendable {
             throw ProjectStoreError.open(msg)
         }
         guard let h = handle else { throw ProjectStoreError.open("could not allocate a database handle") }
-        db = h
         let schema = """
         PRAGMA foreign_keys = ON;
         PRAGMA journal_mode = WAL;
@@ -46,6 +45,10 @@ public final class ProjectStore: @unchecked Sendable {
             duration REAL NOT NULL, language_json TEXT NOT NULL, model_id TEXT NOT NULL, quality TEXT NOT NULL,
             refined INTEGER NOT NULL DEFAULT 0, offset REAL NOT NULL DEFAULT 0, cues_json TEXT,
             cue_settings_json TEXT NOT NULL, status TEXT NOT NULL, snippet TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS audio_selection (
+            project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+            audio_index INTEGER NOT NULL CHECK(audio_index > 0)
         );
         CREATE TABLE IF NOT EXISTS segments (
             project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -58,8 +61,11 @@ public final class ProjectStore: @unchecked Sendable {
         INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1');
         """
         if sqlite3_exec(h, schema, nil, nil, nil) != SQLITE_OK {
-            throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h)))
+            let message = String(cString: sqlite3_errmsg(h))
+            sqlite3_close(h)
+            throw ProjectStoreError.sql(message)
         }
+        db = h
         return h
     }
 
@@ -107,10 +113,14 @@ public final class ProjectStore: @unchecked Sendable {
                 bindText(st, 15, cuesJSON); bindText(st, 16, cueSettingsJSON); bindText(st, 17, project.status.rawValue); bindText(st, 18, project.snippet)
                 guard sqlite3_step(st) == SQLITE_DONE else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h))) }
 
+                try updateSelection(project, db: h)
                 var del: OpaquePointer?
-                if sqlite3_prepare_v2(h, "DELETE FROM segments WHERE project_id=?", -1, &del, nil) == SQLITE_OK, let d = del {
-                    bindText(d, 1, project.id); sqlite3_step(d); sqlite3_finalize(d)
+                guard sqlite3_prepare_v2(h, "DELETE FROM segments WHERE project_id=?", -1, &del, nil) == SQLITE_OK, let d = del else {
+                    throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h)))
                 }
+                defer { sqlite3_finalize(d) }
+                bindText(d, 1, project.id)
+                guard sqlite3_step(d) == SQLITE_DONE else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h))) }
                 let ins = "INSERT INTO segments(project_id,idx,id,start,end,text,original_text,original_start,original_end,edited,refined,speaker,timing,para_break,words_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
                 var segStmt: OpaquePointer?
                 guard sqlite3_prepare_v2(h, ins, -1, &segStmt, nil) == SQLITE_OK, let ss = segStmt else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h))) }
@@ -133,6 +143,20 @@ public final class ProjectStore: @unchecked Sendable {
         }
     }
 
+    // A companion table keeps existing project rows readable by Phase Three.
+    private func updateSelection(_ project: Project, db: OpaquePointer) throws {
+        let sql = project.mediaAudioIndex == nil ? "DELETE FROM audio_selection WHERE project_id=?" :
+            "INSERT OR REPLACE INTO audio_selection(project_id, audio_index) VALUES(?, ?)"
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(db)))
+        }
+        defer { sqlite3_finalize(statement) }
+        bindText(statement, 1, project.id)
+        if let index = project.mediaAudioIndex { sqlite3_bind_int64(statement, 2, Int64(index)) }
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(db))) }
+    }
+
     private func decodeProject(_ stmt: OpaquePointer, segments: [Segment]?) -> Project? {
         let dec = JSONDecoder()
         let id = colText(stmt, 0)
@@ -151,6 +175,7 @@ public final class ProjectStore: @unchecked Sendable {
             segments: segments ?? [], cues: cues, cueSettings: cueSettings,
             status: ProjectStatus(rawValue: colText(stmt, 16)) ?? .ready, snippet: colText(stmt, 17)
         )
+        if sqlite3_column_type(stmt, 18) != SQLITE_NULL { p.mediaAudioIndex = Int(sqlite3_column_int64(stmt, 18)) }
         p.segments = segments ?? []
         return p
     }
@@ -179,7 +204,7 @@ public final class ProjectStore: @unchecked Sendable {
         try queue.sync {
             let h = try openLocked()
             var stmt: OpaquePointer?
-            let sql = "SELECT id,name,created_at,updated_at,kind,source_name,source_path,media_path,duration,language_json,model_id,quality,refined,offset,cues_json,cue_settings_json,status,snippet FROM projects WHERE id=?"
+            let sql = "SELECT id,name,created_at,updated_at,kind,source_name,source_path,media_path,duration,language_json,model_id,quality,refined,offset,cues_json,cue_settings_json,status,snippet,(SELECT audio_index FROM audio_selection WHERE project_id=projects.id) FROM projects WHERE id=?"
             guard sqlite3_prepare_v2(h, sql, -1, &stmt, nil) == SQLITE_OK, let st = stmt else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h))) }
             defer { sqlite3_finalize(st) }
             bindText(st, 1, id)
@@ -193,7 +218,7 @@ public final class ProjectStore: @unchecked Sendable {
         try queue.sync {
             let h = try openLocked()
             var stmt: OpaquePointer?
-            let sql = "SELECT id,name,created_at,updated_at,kind,source_name,source_path,media_path,duration,language_json,model_id,quality,refined,offset,cues_json,cue_settings_json,status,snippet FROM projects ORDER BY updated_at DESC"
+            let sql = "SELECT id,name,created_at,updated_at,kind,source_name,source_path,media_path,duration,language_json,model_id,quality,refined,offset,cues_json,cue_settings_json,status,snippet,(SELECT audio_index FROM audio_selection WHERE project_id=projects.id) FROM projects ORDER BY updated_at DESC"
             guard sqlite3_prepare_v2(h, sql, -1, &stmt, nil) == SQLITE_OK, let st = stmt else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h))) }
             defer { sqlite3_finalize(st) }
             var out: [Project] = []

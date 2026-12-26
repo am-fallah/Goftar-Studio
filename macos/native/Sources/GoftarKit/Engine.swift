@@ -166,17 +166,28 @@ public final class AsrEngine: @unchecked Sendable {
     /// File transcription with TinyASR's file API. PCM must be 16 kHz mono float. Calls `progress` with 0...1 and
     /// decoded position in seconds on the engine queue (hop from the callback to the main queue for UI).
     public func transcribeFile(modelId: String, language: String, beam: UInt32, hints: String? = nil, pcm: [Float], progress: (@Sendable (Double, Double) -> Void)? = nil) async throws -> FileTranscriptionResult {
-        let token = CancelToken()
+        try await transcribeFile(modelId: modelId, language: language, beam: beam, hints: hints,
+                                 source: PCMSource(samples: pcm), progress: progress)
+    }
+
+    private func register(_ token: CancelToken) {
         cancelLock.lock(); currentToken = token; cancelLock.unlock()
+    }
+
+    public func transcribeFile(modelId: String, language: String, beam: UInt32, hints: String? = nil,
+                               source pcm: PCMSource, token: CancelToken = CancelToken(),
+                               progress: (@Sendable (Double, Double) -> Void)? = nil) async throws -> FileTranscriptionResult {
+        register(token)
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<FileTranscriptionResult, Error>) in
             queue.async {
                 let t0 = DispatchTime.now().uptimeNanoseconds
                 var firstMs: Double? = nil
                 var loadMs: Double? = nil
+                defer { self.cancelLock.lock(); if self.currentToken === token { self.currentToken = nil }; self.cancelLock.unlock() }
                 do {
+                    if token.isCancelled { throw CancellationError() }
                     let (model, loaded) = try self.modelLocked(id: modelId)
                     if loaded { loadMs = self.pendingLoadMs }
-                    defer { self.cancelLock.lock(); if self.currentToken === token { self.currentToken = nil }; self.cancelLock.unlock() }
                     let file = try TinyFileSession(model: model, lang: language, beam: beam, hints: hints)
                     defer { file.free() }
                     var words: [AsrWord] = []
@@ -186,7 +197,7 @@ public final class AsrEngine: @unchecked Sendable {
                     while offset < pcm.count {
                         if token.isCancelled { throw CancellationError() }
                         let end = min(offset + chunk, pcm.count)
-                        let pieces = file.push(Array(pcm[offset..<end]))
+                        let pieces = file.push(try pcm.read(offset..<end))
                         if !pieces.isEmpty, firstMs == nil {
                             firstMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
                         }
@@ -197,6 +208,7 @@ public final class AsrEngine: @unchecked Sendable {
                     }
                     if token.isCancelled { throw CancellationError() }
                     let tail = file.finish()
+                    if token.isCancelled { throw CancellationError() }
                     if !tail.isEmpty, firstMs == nil {
                         firstMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
                     }

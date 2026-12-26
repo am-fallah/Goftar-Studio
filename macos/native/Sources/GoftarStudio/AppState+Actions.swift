@@ -83,6 +83,7 @@ extension AppState {
     }
 
     func captureStopOnQuit() {
+        stopMediaOnQuit()
         capture.stop()
         Task { await engine.liveCancel() }
     }

@@ -160,15 +160,15 @@ private struct JobCard: View {
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(job.status.isActive ? theme.hairlineStrong : theme.hairline, lineWidth: 1))
         .onHover { hovering = $0 }
         .contextMenu {
-            if job.status == .queued, job.streams.count > 1 {
+            if job.status == .choosing {
                 Menu(app.t("media.track")) {
                     ForEach(job.streams) { s in
-                        Button { app.setJobStream(job.id, stream: s) } label: { Text(trackLabel(s) + (job.selectedStreamID == s.id ? " ✓" : "")) }
+                        Button { app.setJobStream(job.id, stream: s) } label: { Text(trackLabel(s) + (job.selectedStreamID == s.id ? " ✓" : "")) }.disabled(!s.decodable)
                     }
                 }
             }
             if job.projectID != nil { Button(app.t("media.openTranscript")) { app.openJobTranscript(job.id) } }
-            if job.status != .queued { Button(app.t("media.retry")) { app.retryJob(job.id) } }
+            if job.status == .cancelled || job.status == .failed { Button(app.t("media.retry")) { app.retryJob(job.id) } }
             Button(app.t("common.copy")) { copyDetails() }
             Divider()
             Button(app.t("media.removeFile"), role: .destructive) { app.removeJob(job.id) }
@@ -179,7 +179,7 @@ private struct JobCard: View {
         var parts = ["\(app.t("media.trackN")) \(s.audioIndex)"]
         if let t = s.title, !t.isEmpty { parts.append(t) }
         if let l = s.language, !l.isEmpty { parts.append(l) }
-        parts.append(s.codec.uppercased()); parts.append("\(s.channels) ch")
+        parts.append(s.codec.uppercased()); parts.append(app.t("media.channels", ["n": app.num(s.channels)]))
         return parts.joined(separator: " · ")
     }
 
@@ -200,7 +200,7 @@ private struct JobCard: View {
 
     private var languageText: String {
         if let lang = job.language, !lang.isEmpty { return languageName(lang) }
-        return app.settings.autoDetectLanguage ? app.t("live.auto") : languageName(Catalog.shared.model(job.modelId)?.langs.first?.code ?? "fa")
+        return job.autoDetect ? app.t("live.auto") : languageName(Catalog.shared.model(job.modelId)?.langs.first?.code ?? "fa")
     }
 
     private var metaRow: some View {
@@ -209,7 +209,7 @@ private struct JobCard: View {
                 containerBadge
                 Text(languageText).lineLimit(1)
                 dot
-                Text(app.qualityName(app.settings.defaultQuality)).lineLimit(1)
+                Text(app.qualityName(job.quality)).lineLimit(1)
                 if let d = job.duration {
                     dot
                     Text(app.num(formatClock(d, hours: d >= 3600)))
@@ -259,8 +259,8 @@ private struct JobCard: View {
 
     @ViewBuilder private var statusArea: some View {
         switch job.status {
-        case .queued:
-            EmptyView()
+        case .queued, .choosing:
+            Text(app.t(job.status.key)).font(app.font(12)).foregroundStyle(theme.text2)
         case .decoding, .detecting, .transcribing:
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
@@ -288,7 +288,9 @@ private struct JobCard: View {
             }
             .padding(.top, 2)
         case .done:
-            Text(job.detail).font(app.font(12)).foregroundStyle(theme.text2).monospacedDigit()
+            if job.usedFFmpeg && isVideo {
+                Text(app.t("media.audioOnly")).font(app.font(12)).foregroundStyle(theme.text2)
+            }
         case .failed:
             HStack(spacing: 5) {
                 CarbonIcon(name: "exclamationmark.triangle", size: 11.5).foregroundStyle(theme.red)
@@ -318,17 +320,20 @@ private struct JobCard: View {
     @ViewBuilder private var actions: some View {
         HStack(spacing: 6) {
             switch job.status {
-            case .queued:
-                if job.streams.count > 1 {
+            case .queued, .choosing:
+                if job.status == .choosing {
                     Menu {
                         ForEach(job.streams) { s in
-                            Button { app.setJobStream(job.id, stream: s) } label: { Text(trackLabel(s) + (job.selectedStreamID == s.id ? " ✓" : "")) }
+                            Button { app.setJobStream(job.id, stream: s) } label: { Text(trackLabel(s) + (job.selectedStreamID == s.id ? " ✓" : "")) }.disabled(!s.decodable)
                         }
                     } label: {
-                        HStack(spacing: 5) { CarbonIcon(name: "slider.horizontal.3", size: 11); Text(app.t("media.track")).font(app.font(12)) }
+                        HStack(spacing: 5) { CarbonIcon(name: "slider.horizontal.3", size: 11); Text(app.t("media.trackN") + " " + app.num(job.streams.first { $0.id == job.selectedStreamID }?.audioIndex ?? 1)).font(app.font(12)) }
                     }
                     .menuStyle(.borderlessButton).fixedSize()
                     .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                    Button(app.t("media.transcribe")) { app.confirmTrack(job.id) }
+                        .buttonStyle(CarbonButtonStyle(variant: .primary, compact: true))
+                        .disabled(!job.streams.contains { $0.id == job.selectedStreamID && $0.decodable })
                 }
                 Button { app.removeJob(job.id) } label: { CarbonIcon(name: "trash", size: 13) }
                     .buttonStyle(CarbonIconButtonStyle()).help(app.t("media.removeFile"))

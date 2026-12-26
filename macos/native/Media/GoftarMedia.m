@@ -170,6 +170,16 @@ static int decode(AVFormatContext *input, int index) {
     if (avcodec_open2(decoder, codec, NULL) < 0) goto cleanup;
     int status;
     while ((status = av_read_frame(input, packet)) >= 0) {
+        // Without a video decoder, stream discovery can report the first
+        // audio timestamp as the entire Matroska presentation's origin.
+        // Earlier video packets still carry the real presentation clock.
+        AVStream *current = input->streams[packet->stream_index];
+        if (!c.written && packet->pts != AV_NOPTS_VALUE &&
+            current->codecpar->codec_type == AVMEDIA_TYPE_VIDEO &&
+            !(current->disposition & AV_DISPOSITION_ATTACHED_PIC)) {
+            int64_t pts = av_rescale_q(packet->pts, current->time_base, (AVRational){1, Rate});
+            if (c.origin == AV_NOPTS_VALUE || pts < c.origin) c.origin = pts;
+        }
         if (packet->stream_index == index) {
             result = (packet->flags & AV_PKT_FLAG_CORRUPT) ? Corrupt : sendPacket(decoder, &c, frame, packet);
             if (result) goto cleanup;

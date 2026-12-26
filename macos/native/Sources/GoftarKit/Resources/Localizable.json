@@ -551,7 +551,15 @@
   "studio.switchTab": "Switch section",
   "studio.undoEdit": "Edit transcript",
   "copy.done.export": "Copied using export settings",
-  "copy.exportHelp": "Copies the formatted output shown in the preview using the current export options."
+  "copy.exportHelp": "Copies the formatted output shown in the preview using the current export options.",
+  "media.invalid": "This file is damaged or unsupported. Try a different source.",
+  "media.trackMissing": "The selected audio track is no longer available. Choose the file again.",
+  "media.unsupportedCodec": "This audio codec is unsupported. Choose a different track or file.",
+  "media.storage": "Couldn’t write audio. Check available disk space and try again.",
+  "media.readerUnavailable": "The built-in media reader is unavailable. Reopen an intact copy of Goftar Studio.",
+  "media.choosing": "Choose an audio track",
+  "media.audioOnly": "Audio only. Video preview is unavailable.",
+  "media.channels": "{n} ch"
  },
  "fa": {
   "app.name": "گفتار استودیو",
@@ -703,7 +711,7 @@
   "media.emptyQueue": "متن‌های تمام‌شده در کتابخانه می‌مانند.",
   "media.addMore": "افزودن فایل",
   "media.mixed": "ترکیبی",
-  "media.transcribe": "رونویسی",
+  "media.transcribe": "تبدیل به متن",
   "media.inspector": "تنظیمات ورود",
   "media.applyAll": "اعمال برای فایل‌های صف",
   "media.video": "ویدیو",
@@ -1105,6 +1113,14 @@
   "studio.switchTab": "تغییر بخش",
   "studio.undoEdit": "ویرایش متن",
   "copy.done.export": "با تنظیمات خروجی رونوشت شد",
-  "copy.exportHelp": "خروجی قالب‌بندی‌شدهٔ پیش‌نمایش را با تنظیمات فعلی رونوشت می‌کند."
+  "copy.exportHelp": "خروجی قالب‌بندی‌شدهٔ پیش‌نمایش را با تنظیمات فعلی رونوشت می‌کند.",
+  "media.invalid": "این فایل آسیب دیده یا پشتیبانی نمی‌شود. فایل دیگری را امتحان کنید.",
+  "media.trackMissing": "مسیر صوتی انتخاب‌شده دیگر در دسترس نیست. فایل را دوباره انتخاب کنید.",
+  "media.unsupportedCodec": "این کدک صوتی پشتیبانی نمی‌شود. مسیر یا فایل دیگری انتخاب کنید.",
+  "media.storage": "ذخیرهٔ صدا ممکن نشد. فضای آزاد دیسک را بررسی کنید و دوباره تلاش کنید.",
+  "media.readerUnavailable": "خوانشگر داخلی رسانه در دسترس نیست. نسخهٔ سالم گفتار استودیو را باز کنید.",
+  "media.choosing": "یک مسیر صوتی انتخاب کنید",
+  "media.audioOnly": "فقط صدا. پیش‌نمایش ویدیو در دسترس نیست.",
+  "media.channels": "{n} کانال"
  }
 }

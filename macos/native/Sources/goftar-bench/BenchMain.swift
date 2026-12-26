@@ -5,6 +5,7 @@ import GoftarKit
 import CTinyASR
 import AVFoundation
 import Darwin
+import CryptoKit
 
 func nowMs() -> Double { Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000.0 }
 
@@ -255,25 +256,43 @@ struct GoftarBench {
         ])
     }
 
-    // MARK: decode (AVFoundation / optional FFmpeg fallback)
+    // MARK: decode (AVFoundation / bundled FFmpeg reader)
 
     static func runDecode(_ args: [String]) async throws {
         guard let path = arg(args, "--input") else { fputs("decode: --input <file> [--stream N] [--out-wav <wav>]\n", stderr); exit(2) }
         let url = URL(fileURLWithPath: path)
         let stream = arg(args, "--stream").flatMap { Int($0) }
-        let streams = AudioDecoder.probe(url: url)
+        let token = CancelToken()
+        var streams: [AudioStreamInfo] = []
         let t0 = nowMs()
-        var result: [String: Any] = ["input": url.lastPathComponent, "ffmpegAvailable": AudioDecoder.ffmpegPath() != nil, "avFoundationTracks": streams.count]
+        var result: [String: Any] = ["input": url.lastPathComponent, "ffmpegAvailable": AudioDecoder.bundledReaderAvailable]
         do {
-            let decoded = try await AudioDecoder.decode(url: url, streamIndex: stream)
+            let inspection = try await AudioDecoder.inspect(url: url, token: token)
+            streams = inspection.streams
+            result["video"] = inspection.video
+            result["avFoundationTracks"] = inspection.native ? streams.count : 0
+            if let delay = arg(args, "--cancel-decode-ms").flatMap(Int.init) {
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(delay)) { token.cancel() }
+            }
+            let decoded = try await AudioDecoder.decode(url: url, streamIndex: stream, token: token, inspection: inspection)
             let ms = nowMs() - t0
-            if let out = arg(args, "--out-wav") { try WAVWriter.write(samples: decoded.samples, to: URL(fileURLWithPath: out)) }
+            if let out = arg(args, "--out-wav") { try WAVWriter.write(samples: decoded.pcm.read(0..<decoded.pcm.count), to: URL(fileURLWithPath: out)) }
             result["ok"] = true
-            result["samples"] = decoded.samples.count
+            result["samples"] = decoded.pcm.count
             result["audioSec"] = decoded.duration
             result["container"] = decoded.container
             result["usedFFmpeg"] = decoded.usedFFmpeg
-            result["streamIndex"] = decoded.streamIndex ?? NSNull()
+            result["streamIndex"] = decoded.streamIndex
+            if let lang = arg(args, "--transcribe-as") {
+                let model = lang == "en" ? "en-ru-uk" : "fa"
+                let transcript = try await AsrEngine.shared.transcribeFile(modelId: model, language: lang,
+                    beam: 2, source: decoded.pcm, token: token)
+                let text = transcript.segments.map { $0.text }.joined(separator: "\n\n")
+                result["textSHA256"] = SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+                result["words"] = transcript.segments.reduce(0) { $0 + $1.words.filter { !$0.isBreak }.count }
+                result["firstStart"] = transcript.segments.first?.start ?? 0
+                result["lastEnd"] = transcript.segments.last?.end ?? 0
+            }
             result["streams"] = decoded.streams.map { ["id": $0.id, "audioIndex": $0.audioIndex, "codec": $0.codec, "channels": $0.channels, "language": $0.language ?? "", "title": $0.title ?? "", "default": $0.defaultValue] as [String: Any] }
             result["decodeMs"] = ms
             result["peakRSSMB"] = Double(peakRSSBytes()) / 1_048_576.0
@@ -301,7 +320,7 @@ struct GoftarBench {
                 let st = store.updateStatus(for: m, cache: cache)
                 return ["id": m.id, "source": m.meta.source.rawValue, "catalogVerified": m.meta.catalogVerified, "sha256": m.meta.sha256, "hasBackup": m.hasBackup, "state": st.state.rawValue, "copy": m.model?.nameEn ?? ""]
             }
-            if let data = try? JSONSerialization.data(withJSONObject: ["cache": cache.map { ["checkedAt": ISO8601DateFormatter().string(from: $0.checkedAt), "revision": $0.release.revision, "packs": $0.packs.count] as [String: Any] } ?? NSNull(), "models": list], options: [.prettyPrinted, .sortedKeys]) {
+            if let data = try? JSONSerialization.data(withJSONObject: ["cache": (cache.map { ["checkedAt": ISO8601DateFormatter().string(from: $0.checkedAt), "revision": $0.release.revision, "packs": $0.packs.count] as [String: Any] } ?? NSNull()) as Any, "models": list], options: [.prettyPrinted, .sortedKeys]) {
                 FileHandle.standardOutput.write(data); print("")
             }
         case "verify":
