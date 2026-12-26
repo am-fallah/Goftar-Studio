@@ -182,6 +182,11 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var increaseContrast: Bool = false
     public var preferredLanguages: [String] = ["fa", "en"]
     public var defaultQuality: QualityMode = .balanced
+    /// Optional keys keep existing preferences readable. Older builds shared
+    /// the default file quality with Live Recording.
+    public var recordingQuality: QualityMode?
+    public var recordingLanguage: String?
+    public var startScreen: String?
     public var autoDetectLanguage: Bool = true
     public var persianDigits: Bool = false
     public var normalizePersianDisplay: Bool = false

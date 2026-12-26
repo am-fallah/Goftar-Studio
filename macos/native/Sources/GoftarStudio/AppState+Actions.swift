@@ -57,7 +57,7 @@ extension AppState {
     }
 
     func newEmptyTranscript() {
-        flushSave()
+        guard flushSave() else { return }
         let stamp = Date()
         let project = Project(
             name: t("studio.untitled"), createdAt: stamp, updatedAt: stamp, kind: .audio, sourceName: "", sourcePath: nil, mediaPath: nil,
@@ -67,8 +67,7 @@ extension AppState {
         do {
             try projectStore.save(project)
             refreshProjects()
-            selectedProjectID = project.id
-            go(.studio)
+            openProject(project.id)
         } catch { errorMessage = error.localizedDescription }
     }
 

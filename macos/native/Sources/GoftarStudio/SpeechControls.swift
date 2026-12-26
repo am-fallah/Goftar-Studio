@@ -53,17 +53,7 @@ struct SpeechControls: View {
         let current = options.first { $0.id == language.wrappedValue }?.label ?? language.wrappedValue.uppercased()
         HStack(spacing: 8) {
             if live {
-                InputMenu(icon: "mic", label: app.t("settings.inputDevice"), value: app.inputDeviceLabel, limit: 176) {
-                    Picker(app.t("settings.inputDevice"), selection: Binding(
-                        get: { app.selectedInputUID ?? "" },
-                        set: { app.selectInputDevice($0) }
-                    )) {
-                        Text(app.t("live.inputDefault")).tag("")
-                        ForEach(app.inputDevices) { d in Text(d.name).tag(d.uid) }
-                    }
-                    .pickerStyle(.inline)
-                }
-                .disabled(app.inputDevices.isEmpty)
+                MicrophoneChooser()
             }
             InputMenu(icon: "globe", label: app.t("settings.spokenLanguage"), value: current, limit: 127) {
                 Picker(app.t("settings.spokenLanguage"), selection: language) {
@@ -81,5 +71,24 @@ struct SpeechControls: View {
             }
         }
         .disabled(app.modelsInTransition)
+    }
+}
+
+struct MicrophoneChooser: View {
+    private var _app = SwiftUI.EnvironmentObject<AppState>()
+    private var app: AppState { _app.wrappedValue }
+
+    var body: some View {
+        InputMenu(icon: "mic", label: app.t("settings.inputDevice"), value: app.inputDeviceLabel, limit: 176) {
+            Picker(app.t("settings.inputDevice"), selection: Binding(
+                get: { app.selectedInputUID ?? "" },
+                set: { app.selectInputDevice($0) }
+            )) {
+                Text(app.t("live.inputDefault")).tag("")
+                ForEach(app.inputDevices) { d in Text(d.name).tag(d.uid) }
+            }
+            .pickerStyle(.inline)
+        }
+        .disabled(app.inputDevices.isEmpty)
     }
 }

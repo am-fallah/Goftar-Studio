@@ -52,6 +52,7 @@ final class PhaseFourChecks {
             await qa.size()
             switch mode {
             case "phase4-live": try await qa.live()
+            case "phase4-settings": try await qa.settings()
             case "phase4-models": try await qa.models()
             case "phase4-surfaces": try await qa.surfaces()
             default: throw EngineError("Unknown review check")
@@ -106,7 +107,7 @@ final class PhaseFourChecks {
         await SnapshotRunner.sleep(180)
     }
 
-    private func testTrigger(_ enable: Bool) throws {
+    func testTrigger(_ enable: Bool) throws {
         var db: OpaquePointer?
         guard sqlite3_open_v2(AppPaths.databaseURL.path, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else {
             throw EngineError("Unable to open the isolated SQLite file")

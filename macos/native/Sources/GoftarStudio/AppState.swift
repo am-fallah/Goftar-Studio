@@ -89,8 +89,16 @@ final class AppState: ObservableObject {
     @Published var errorMessage: String?
 
     @Published var projects: [Project] = []
-    @Published var selectedProjectID: String?
-    @Published var saveState: String = "saved"
+    @Published var selectedProjectID: String? {
+        didSet {
+            if oldValue != selectedProjectID {
+                windowUndoManager?.removeAllActions(withTarget: self)
+                lastUndoKey = nil
+            }
+        }
+    }
+    enum EditorSaveState { case saved, saving, dirty, error }
+    @Published private(set) var saveState: EditorSaveState = .saved
     @Published var exportFormat: ExportFormat = .srt
     @Published var exportTimestamps = false
     @Published var exportSpeakers = false
@@ -223,14 +231,14 @@ final class AppState: ObservableObject {
         exportWords = loaded.exportWords
         exportNormalizePersian = loaded.normalizePersianDisplay
         exportPersianDigits = loaded.persianDigits
-        let startPref = UserDefaults.standard.string(forKey: "goftar.startScreen")
-        lastScreenForUI = Screen(rawValue: startPref ?? uiState.lastScreen) ?? .live
+        let startPref = loaded.startScreen ?? UserDefaults.standard.string(forKey: "goftar.startScreen")
+        lastScreenForUI = startPref.flatMap(Screen.init(rawValue:)) ?? Screen(rawValue: uiState.lastScreen) ?? .live
         if lastScreenForUI == .studio { lastScreenForUI = .library }
         if lastScreenForUI == .settings { lastScreenForUI = .live }
         screen = lastScreenForUI
         selectedProjectID = uiState.selectedProjectId
-        liveQuality = loaded.defaultQuality
-        liveLanguageOption = Catalog.shared.model(loaded.lastModel)?.langs.first?.code ?? "fa"
+        liveQuality = loaded.recordingQuality ?? loaded.defaultQuality
+        liveLanguageOption = loaded.recordingLanguage ?? Catalog.shared.model(loaded.lastModel)?.langs.first?.code ?? "fa"
         applyAppearance()
         refreshProjects()
         refreshModels()
@@ -276,11 +284,21 @@ final class AppState: ObservableObject {
     func applySettings(_ mutate: (inout AppSettings) -> Void) {
         var s = settings
         mutate(&s)
-        if !liveStatus.isActive, s.defaultQuality != settings.defaultQuality { liveQuality = s.defaultQuality }
+        let trim = s.keepModelLoaded != settings.keepModelLoaded || s.maxLoadedModels != settings.maxLoadedModels
+        if !liveStatus.isActive {
+            if s.recordingQuality != settings.recordingQuality || (s.recordingQuality == nil && s.defaultQuality != settings.defaultQuality) {
+                liveQuality = s.recordingQuality ?? s.defaultQuality
+            }
+            if s.recordingLanguage != settings.recordingLanguage { liveLanguageOption = s.recordingLanguage ?? "auto" }
+        }
+        if s.defaultExportFormat != settings.defaultExportFormat { exportFormat = s.defaultExportFormat }
         if s.defaultQuality != settings.defaultQuality { mediaQualityOverride = nil }
         if s.lastModel != settings.lastModel || s.autoDetectLanguage != settings.autoDetectLanguage { mediaLanguageOverride = nil }
+        let changedAutosave = settings.autosave != s.autosave
         settings = s
+        if changedAutosave, saveState == .dirty || saveState == .saving { scheduleSave() }
         SettingsStore.shared.replace(s)
+        if trim { Task { engineLoaded = await engine.trimIdleModels() } }
         L10n.shared.setLanguage(s.uiLanguage)
         applyAppearance()
     }
@@ -297,8 +315,7 @@ final class AppState: ObservableObject {
 
     func go(_ target: Screen) {
         if screen == .studio && target != .studio {
-            flushSave()
-            guard saveState != "error" else { return }
+            guard flushSave() else { return }
             focusMode = false
         }
         screen = target
@@ -366,14 +383,24 @@ final class AppState: ObservableObject {
     }
 
     func refreshProjects() {
-        flushSave()
-        guard saveState != "error" else { return }
-        do { projects = try projectStore.all() } catch { errorMessage = error.localizedDescription }
+        // A background import or recording may finish during an unsaved edit.
+        // Merge that edit back into the list without forcing a manual save.
+        do {
+            var refreshed = try projectStore.all()
+            if saveState != .saved, let pending = selectedProject {
+                if let index = refreshed.firstIndex(where: { $0.id == pending.id }) {
+                    refreshed[index] = pending
+                } else {
+                    refreshed.insert(pending, at: 0)
+                }
+            }
+            projects = refreshed
+        } catch { errorMessage = error.localizedDescription }
         if let id = selectedProjectID, !projects.contains(where: { $0.id == id }) { selectedProjectID = nil }
     }
 
     func openProject(_ id: String) {
-        flushSave()
+        guard flushSave(), projects.contains(where: { $0.id == id }) else { return }
         selectedProjectID = id
         selectedSegmentID = nil
         selectedSegmentIDs = []
@@ -395,7 +422,7 @@ final class AppState: ObservableObject {
         if p.snippet.isEmpty { p.snippet = makeSnippet(p.segments) }
         projects[idx] = p
         if let key = undoKey { registerUndo(previous: before, key: key, actionName: actionName ?? t("studio.undoEdit")) }
-        if debounce { scheduleSave() } else { saveSelectedProject() }
+        scheduleSave(debounce: debounce)
     }
 
     private var windowUndoManager: UndoManager? {
@@ -420,7 +447,7 @@ final class AppState: ObservableObject {
 
     /// Restores a project snapshot during undo or redo, registering the inverse action.
     func restoreProjectSnapshot(_ snapshot: Project, actionName: String) {
-        guard let idx = projects.firstIndex(where: { $0.id == snapshot.id }) else { return }
+        guard selectedProjectID == snapshot.id, let idx = projects.firstIndex(where: { $0.id == snapshot.id }) else { return }
         let current = projects[idx]
         if let um = windowUndoManager {
             isReplayingUndo = true
@@ -433,14 +460,13 @@ final class AppState: ObservableObject {
         var restored = snapshot
         restored.updatedAt = Date()
         projects[idx] = restored
-        selectedProjectID = snapshot.id
         selectedSegmentIDs = selectedSegmentIDs.intersection(Set(snapshot.segments.map { $0.id }))
         if let sel = selectedSegmentID, !restored.segments.contains(where: { $0.id == sel }) {
             selectedSegmentID = selectedSegmentIDs.first
         }
         lastUndoKey = nil
         undoRevision &+= 1
-        saveSelectedProject()
+        scheduleSave(debounce: false)
     }
 
     var canUndoTranscript: Bool { windowUndoManager?.canUndo ?? false }
@@ -459,9 +485,12 @@ final class AppState: ObservableObject {
         undoRevision &+= 1
     }
 
-    private func scheduleSave() {
+    private func scheduleSave(debounce: Bool = true) {
         saveTask?.cancel()
-        saveState = "saving"
+        saveState = .dirty
+        guard settings.autosave else { return }
+        guard debounce else { saveSelectedProject(); return }
+        saveState = .saving
         let id = selectedProjectID
         saveTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 300_000_000)
@@ -470,14 +499,22 @@ final class AppState: ObservableObject {
         }
     }
 
-    func saveSelectedProject() {
+    private func saveSelectedProject() {
         guard let p = selectedProject else { return }
-        do { try projectStore.save(p); saveState = "saved" } catch { errorMessage = error.localizedDescription; saveState = "error" }
+        do {
+            try projectStore.save(p)
+            saveState = .saved
+        } catch {
+            errorMessage = error.localizedDescription
+            saveState = .error
+        }
     }
 
-    func flushSave() {
+    @discardableResult
+    func flushSave() -> Bool {
         saveTask?.cancel()
-        if saveState == "saving" || saveState == "error" { saveSelectedProject() }
+        if saveState != .saved { saveSelectedProject() }
+        return saveState == .saved
     }
 
     func duplicateProject(_ id: String) {
@@ -740,7 +777,6 @@ final class AppState: ObservableObject {
     @discardableResult
     func copyTranscript(kind: TranscriptCopyKind, project: Project? = nil, original: Bool = false, segments: [Segment]? = nil, confirm: Bool = true) -> Bool {
         guard let target = project ?? outputProject else { return false }
-        if target.id == selectedProjectID { flushSave() }
         let latest = projects.first(where: { $0.id == target.id }) ?? target
         let text = TranscriptClipboard.render(project: latest, kind: kind, original: original, segments: segments)
         return writeClipboard(text, kind: kind, original: original, confirm: confirm)
@@ -749,7 +785,6 @@ final class AppState: ObservableObject {
     @discardableResult
     func copyProjectTranscript(id: String, kind: TranscriptCopyKind) -> Bool {
         guard let p = projects.first(where: { $0.id == id }) else { return false }
-        if id == selectedProjectID { flushSave() }
         let latest = projects.first(where: { $0.id == id }) ?? p
         return writeClipboard(TranscriptClipboard.render(project: latest, kind: kind), kind: kind, original: false)
     }
@@ -757,7 +792,6 @@ final class AppState: ObservableObject {
     @discardableResult
     func copySegment(_ segmentID: String, kind: TranscriptCopyKind, original: Bool = false) -> Bool {
         guard let seg = selectedProject?.segments.first(where: { $0.id == segmentID }) else { return false }
-        flushSave()
         return writeClipboard(TranscriptClipboard.renderSegment(seg, kind: kind, original: original), kind: kind, original: original)
     }
 
@@ -781,7 +815,6 @@ final class AppState: ObservableObject {
     /// Copies the Export sheet preview using the sheet's chosen format and options.
     @discardableResult
     func copyExportText() -> Bool {
-        flushSave()
         guard let r = renderSelectedExport() else { return false }
         transcriptPasteboard.clearContents()
         guard transcriptPasteboard.setString(r.text, forType: .string) else { return false }
@@ -811,7 +844,6 @@ final class AppState: ObservableObject {
     }
 
     func exportBackupPanel() {
-        flushSave()
         guard let r = encodeSelectedBackup() else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = r.name
@@ -830,6 +862,7 @@ final class AppState: ObservableObject {
         let data = try Data(contentsOf: url)
         guard let text = String(data: data, encoding: .utf8) else { throw ProjectArchiveError.invalidFormat }
         let archive = try ProjectArchiveCodec.decode(text)
+        guard flushSave() else { throw CocoaError(.fileWriteUnknown) }
         let suffix = tOr("library.backupSuffix", " (imported)", " (واردشده)")
         let restored = ProjectArchiveCodec.restoredCopy(from: archive, nameSuffix: suffix)
         try AppPaths.ensure()
@@ -858,7 +891,6 @@ final class AppState: ObservableObject {
     }
 
     func exportSelected(format: ExportFormat? = nil) {
-        flushSave()
         guard let r = renderSelectedExport(format: format) else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = r.name
@@ -911,6 +943,7 @@ final class AppState: ObservableObject {
             }
             self.queueProcessing = false
             self.processingTask = nil
+            self.engineLoaded = await self.engine.trimIdleModels()
         }
     }
 
@@ -964,7 +997,7 @@ final class AppState: ObservableObject {
             var detected: String? = nil
             var confidence: Double? = nil
             if job.autoDetect {
-                let candidates = languageCandidates(for: modelId)
+                let candidates = languageCandidates(for: modelId, preferred: settings.preferredLanguages)
                 let sample = try decoded.pcm.read(0..<min(480_000, decoded.pcm.count))
                 if let det = try? await engine.detectLanguage(pcm: sample, candidates: candidates), det.probability >= 0.3 {
                     let lang = det.language
@@ -1019,7 +1052,6 @@ final class AppState: ObservableObject {
                 j.status = .done; j.progress = 1; j.projectID = project.id; j.words = result.words.filter { !$0.isBreakToken }.count; j.eta = 0
                 j.detail = String(format: "%.2f× · %.2f s", result.rtf, result.elapsedMs / 1000.0)
             }
-            flushSave()
             refreshProjects()
         } catch is CancellationError {
             guard !token.isCancelled else { return }
@@ -1118,7 +1150,7 @@ final class AppState: ObservableObject {
         report += "Threads: \(settings.useThreads ? SystemInfo.performanceCores : 1) (GCD parallel_for), QoS user-initiated\n"
         report += "Installed packs: \(installedModels.map { "\($0.id) [\($0.meta.source.rawValue), TZF\($0.meta.tzfVersion), SHA-256 \($0.meta.sha256.prefix(16))…]" }.joined(separator: "; "))\n"
         report += "Loaded models: \(engineLoaded.sorted().joined(separator: ", "))\n"
-        report += "Persistence: SQLite at \(AppPaths.databaseURL.path); \(projects.count) projects, \(projectStore.editedSegmentCount()) edited segments\n"
+        report += "Persistence: SQLite, \(projects.count) projects, \(projectStore.editedSegmentCount()) edited segments\n"
         report += "Language packs checked at: \(updateCache.map { Format.dateTime($0.checkedAt, settings.uiLanguage) } ?? t("models.never"))\n"
         report += "Local media reader: \(AudioDecoder.bundledReaderAvailable ? "FFmpeg 9.1" : "unavailable")\n"
         diagnosticReport = report

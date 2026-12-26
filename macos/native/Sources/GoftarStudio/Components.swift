@@ -400,10 +400,10 @@ struct SettingsToggleRow: View {
         HStack(alignment: .center, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                if let s = subtitle { Text(s).font(app.font(11.5)).foregroundStyle(theme.text2).fixedSize(horizontal: false, vertical: true) }
+                if let s = subtitle { Text(s).font(app.font(12)).foregroundStyle(theme.text2).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 12)
-            Toggle("", isOn: _isOn).toggleStyle(CarbonToggleStyle())
+            Toggle(title, isOn: _isOn).labelsHidden().toggleStyle(.switch).tint(theme.accent).controlSize(.small)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)

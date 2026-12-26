@@ -44,6 +44,16 @@ enum SelfTest {
         loaded = engine.loadedModelIDs()
         try check(loaded.count == 2, "LRU keeps limit", loaded.sorted().joined(separator: ","))
 
+        try check(languageCandidates(for: "fa", preferred: ["en", "fa"]) == "fa,en", "automatic detection honors the preferred installed languages")
+        try check(Set(languageCandidates(for: "fa", preferred: ["xx"]).split(separator: ",")) == ["fa", "en", "ru", "uk"],
+                  "unavailable preferences leave all installed detection candidates available")
+        _ = try await engine.liveStart(modelId: "fa", language: "fa")
+        SettingsStore.shared.update { $0.keepModelLoaded = false }
+        try check(await engine.trimIdleModels() == ["fa"], "memory preferences preserve the active live pack")
+        await engine.liveCancel()
+        try check(await engine.trimIdleModels().isEmpty, "idle packs are released when requested")
+        SettingsStore.shared.update { $0.keepModelLoaded = true }
+
         // 3. Real audio paths when supplied by the test script.
         let env = ProcessInfo.processInfo.environment
         if let faWav = env["GOFTAR_TEST_FA_WAV"], FileManager.default.fileExists(atPath: faWav) {

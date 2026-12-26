@@ -2,7 +2,6 @@
 // performance, storage, privacy, diagnostics and about. Every control persists real state.
 import SwiftUI
 import AppKit
-import AVFoundation
 import GoftarKit
 
 struct SettingsView: View {
@@ -13,17 +12,15 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenTopBar(title: app.t("settings.title")) {
-                Text(app.t("settings.\(app.settingsSection.rawValue)")).font(app.font(12)).foregroundStyle(theme.text3)
-            }
+            ScreenTopBar(title: app.t("settings.title")) { EmptyView() }
             HStack(spacing: 0) {
                 sectionList
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(app.t("settings.\(app.settingsSection.rawValue)"))
-                            .font(app.font(22, .semibold)).foregroundStyle(theme.text).padding(.bottom, 4)
+                            .font(app.font(20, .semibold)).foregroundStyle(theme.text).padding(.bottom, 5).accessibilityAddTraits(.isHeader)
                         Text(app.t("settings.desc.\(app.settingsSection.rawValue)"))
-                            .font(app.font(13)).foregroundStyle(theme.text2).padding(.bottom, 18)
+                            .font(app.font(13.5)).foregroundStyle(theme.text2).fixedSize(horizontal: false, vertical: true).padding(.bottom, 22)
                         sectionContent
                     }
                     .frame(maxWidth: 640, alignment: .leading)
@@ -32,6 +29,7 @@ struct SettingsView: View {
                     .padding(.top, 28)
                     .padding(.bottom, 48)
                 }
+                .id(app.settingsSection)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -39,28 +37,33 @@ struct SettingsView: View {
         .onAppear { app.refreshInputDevices() }
     }
 
+    private var hovered = SwiftUI.State<SettingsSection?>(initialValue: nil)
+
     private var sectionList: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(SettingsSection.allCases) { s in
                 let selected = app.settingsSection == s
+                if [.recording, .editor, .performance, .diagnostics].contains(s) { Hairline().padding(.horizontal, 8).padding(.vertical, 7) }
                 Button { app.settingsSection = s } label: {
                     HStack(spacing: 9) {
                         CarbonIcon(name: s.icon, size: 13.5, weight: selected ? .semibold : .regular).foregroundStyle(selected ? theme.accentText : theme.text2)
-                        Text(app.t("settings.\(s.rawValue)")).font(app.font(13, selected ? .semibold : .regular)).foregroundStyle(selected ? theme.accentText : theme.text).lineLimit(1)
+                        Text(app.t(s == .editor ? "settings.editorShort" : "settings.\(s.rawValue)")).font(app.font(13, selected ? .semibold : .regular)).foregroundStyle(selected ? theme.accentText : theme.text).lineLimit(1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 10)
                     .frame(height: 32)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? theme.accentSoft : Color.clear))
+                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? theme.accentSoft : hovered.wrappedValue == s ? theme.hover : .clear))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .onHover { hovered.wrappedValue = $0 ? s : nil }
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 10)
         .padding(.top, 14)
-        .frame(width: 190)
+        .frame(width: 180)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(theme.panel)
         .overlay(alignment: .trailing) { Rectangle().fill(theme.hairline).frame(width: 1) }
@@ -93,7 +96,10 @@ struct SettingsView: View {
                 HStack {
                     Text(app.t("settings.startScreen")).font(app.font(13, .medium)).foregroundStyle(theme.text)
                     Spacer()
-                    Picker("", selection: Binding(get: { UserDefaults.standard.string(forKey: "goftar.startScreen") ?? "live" }, set: { UserDefaults.standard.set($0, forKey: "goftar.startScreen") })) {
+                    Picker(app.t("settings.startScreen"), selection: Binding(get: {
+                        app.settings.startScreen ?? UserDefaults.standard.string(forKey: "goftar.startScreen") ?? "last"
+                    }, set: { value in app.applySettings { $0.startScreen = value.isEmpty ? "last" : value } })) {
+                        Text(app.t("settings.lastWorkspace")).tag("last")
                         Text(app.t("nav.live")).tag("live")
                         Text(app.t("nav.media")).tag("media")
                         Text(app.t("nav.library")).tag("library")
@@ -106,16 +112,13 @@ struct SettingsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(app.tOr("settings.uiLanguage", "Interface language", "زبان رابط کاربری")).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                        Text(app.tOr("settings.uiLanguageNote", "Applies immediately across the app, including right-to-left layout for Persian.", "بلافاصله در سراسر برنامه اعمال می‌شود؛ فارسی چیدمان راست‌به‌چپ دارد.")).font(app.font(11.5)).foregroundStyle(theme.text2)
+                        Text(app.tOr("settings.uiLanguageNote", "Applies immediately across the app, including right-to-left layout for Persian.", "بلافاصله در سراسر برنامه اعمال می‌شود؛ فارسی چیدمان راست‌به‌چپ دارد.")).font(app.font(12)).foregroundStyle(theme.text2)
                     }
                     Spacer()
                     CarbonSegmented(options: [(UILanguage.en, "English"), (UILanguage.fa, "فارسی")], selection: binding(\.uiLanguage))
                 }
                 .padding(.horizontal, 14).padding(.vertical, 9)
-                RowDivider()
-                SettingsToggleRow(title: app.t("settings.autosave"), subtitle: app.t("settings.autosaveNote"), isOn: binding(\.autosave))
-                RowDivider()
-                SettingsToggleRow(title: app.t("settings.persianDigits"), isOn: binding(\.persianDigits))
+
             }
         }
     }
@@ -124,14 +127,8 @@ struct SettingsView: View {
 
     private var appearanceSection: some View {
         VStack(alignment: .leading, spacing: 12) {
+            AppearanceChoices().padding(.bottom, 12)
             SettingsCard {
-                HStack {
-                    Text(app.t("settings.theme")).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                    Spacer()
-                    CarbonSegmented(options: [(ThemeMode.system, app.t("settings.system")), (.light, app.t("settings.light")), (.dark, app.t("settings.dark"))], selection: binding(\.theme))
-                }
-                .padding(.horizontal, 14).frame(height: 46)
-                RowDivider()
                 HStack {
                     Text(app.t("settings.accent")).font(app.font(13, .medium)).foregroundStyle(theme.text)
                     Spacer()
@@ -149,6 +146,7 @@ struct SettingsView: View {
                                 .frame(width: 30, height: 30)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(app.settings.accent == a ? .isSelected : [])
                             .help(app.t("accent.\(a.rawValue)"))
                             .accessibilityLabel(app.t("accent.\(a.rawValue)"))
                         }
@@ -166,116 +164,96 @@ struct SettingsView: View {
     // MARK: Recording
 
     private var recordingSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let options = app.languageChoices()
+        let current = app.settings.recordingLanguage ?? Catalog.shared.model(app.settings.lastModel)?.langs.first?.code ?? "fa"
+        return VStack(alignment: .leading, spacing: 16) {
             SettingsCard {
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("settings.inputDevice")).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                        Text(app.inputDeviceName).font(app.font(11.5)).foregroundStyle(theme.text2).lineLimit(1).truncationMode(.tail)
-                    }
+                    Text(app.t("settings.inputDevice")).font(app.font(13, .medium)).foregroundStyle(theme.text)
                     Spacer(minLength: 8)
-                    Menu {
-                        ForEach(app.inputDevices) { d in
-                            Button {
-                                app.selectInputDevice(d.uid)
-                            } label: {
-                                Text((d.uid == app.settings.inputDeviceUID || (app.settings.inputDeviceUID == nil && d.isDefault)) ? "\(d.name) ✓" : d.name)
-                            }
-                        }
-                        if app.settings.inputDeviceUID != nil {
-                            Divider()
-                            Button(app.t("live.inputDefault")) { app.selectInputDevice("") }
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            CarbonIcon(name: "mic", size: 12).foregroundStyle(theme.text2)
-                            Text(app.inputDeviceLabel).font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(1)
-                            CarbonIcon(name: "chevron.down", size: 8.5).foregroundStyle(theme.text3)
-                        }
-                        .padding(.horizontal, 9).frame(height: 28)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(theme.raised))
-                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.hairline, lineWidth: 1))
-                    }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .disabled(app.inputDevices.isEmpty)
-                    .help(app.t("settings.inputDevice"))
-                    Button(app.tOr("settings.openSound", "Sound Settings…", "تنظیمات صدا…")) {
-                        if let u = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") { NSWorkspace.shared.open(u) }
-                    }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                    MicrophoneChooser()
                 }
-                .padding(.horizontal, 14).frame(height: 48)
-                RowDivider()
-                SettingsToggleRow(title: app.t("settings.lowCpuLive"), subtitle: app.tOr("settings.lowCpuLiveNote", "Uses a lighter live decoding mode while you record.", "هنگام ضبط از حالت سبک‌تر رونویسی زنده استفاده می‌کند."), isOn: binding(\.liveLowCpu))
+                .padding(.horizontal, 14).frame(minHeight: 52)
                 RowDivider()
                 HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(app.t("live.quality")).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                        Text(app.t("settings.defaultQuality")).font(app.font(11.5)).foregroundStyle(theme.text2)
-                    }
-                    Spacer()
-                    CarbonSegmented(options: [(QualityMode.fast, app.t("quality.fast")), (.balanced, app.t("quality.balanced")), (.accurate, app.t("quality.accurate"))], selection: Binding(get: { app.liveQuality }, set: { app.liveQuality = $0 }))
-                }
-                .padding(.horizontal, 14).frame(height: 48)
-            }
+                    Text(app.t("settings.spokenLanguage")).font(app.font(13, .medium)).foregroundStyle(theme.text)
+                    Spacer(minLength: 8)
+                    Picker(app.t("settings.spokenLanguage"), selection: Binding(get: { current }, set: { code in
+                        app.applySettings { $0.recordingLanguage = code }
+                    })) {
+                        ForEach(options, id: \.id) { l in Text(l.label).tag(l.id) }
+                        if !options.contains(where: { $0.id == current }) {
+                            Text(current.uppercased()).tag(current)
+                        }
+                    }.labelsHidden().frame(width: 184)
+                }.padding(.horizontal, 14).frame(minHeight: 46)
+                RowDivider()
+                qualityRow(app.t("live.quality"), selection: Binding(
+                    get: { app.settings.recordingQuality ?? app.settings.defaultQuality },
+                    set: { value in app.applySettings { $0.recordingQuality = value } }
+                ))
+                RowDivider()
+                SettingsToggleRow(title: app.t("settings.lowCpuLive"), subtitle: app.t("settings.lowCpuLiveNote"), isOn: binding(\.liveLowCpu))
+            }.disabled(app.liveStatus.isActive)
+            Button(app.t("settings.openSound")) {
+                if let u = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") { NSWorkspace.shared.open(u) }
+            }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
         }
+    }
+
+    private func qualityRow(_ title: String, selection: Binding<QualityMode>) -> some View {
+        HStack(spacing: 8) {
+            Text(title).font(app.font(13, .medium)).foregroundStyle(theme.text)
+            Spacer(minLength: 4)
+            Picker(title, selection: selection) {
+                ForEach(QualityMode.allCases, id: \.self) { mode in Text(app.qualityName(mode)).tag(mode) }
+            }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 236)
+        }
+        .padding(.horizontal, 14).frame(minHeight: 48)
     }
 
     // MARK: Transcription
 
     private var transcriptionSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             SettingsCard {
-                HStack {
-                    Text(app.t("settings.defaultQuality")).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                    Spacer()
-                    CarbonSegmented(options: [(QualityMode.fast, app.t("quality.fast")), (.balanced, app.t("quality.balanced")), (.accurate, app.t("quality.accurate"))], selection: binding(\.defaultQuality))
-                }
-                .padding(.horizontal, 14).frame(height: 46)
+                qualityRow(app.t("settings.defaultQuality"), selection: binding(\.defaultQuality))
                 RowDivider()
-                SettingsToggleRow(title: app.t("settings.autoDetect"), subtitle: app.tOr("settings.autoDetectNote", "Runs TinyLID on the first 30 seconds to pick the matching installed pack.", "TinyLID را روی ۳۰ ثانیه اول اجرا می‌کند تا بسته نصب‌شده مناسب انتخاب شود."), isOn: binding(\.autoDetectLanguage))
+                SettingsToggleRow(title: app.t("settings.autoDetect"), subtitle: app.t("settings.autoDetectNote"), isOn: binding(\.autoDetectLanguage))
                 RowDivider()
-                HStack {
-                    Text(app.t("settings.paragraphs")).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                    Spacer()
-                    Pill(text: app.t("settings.on"), tint: theme.green)
-                }
-                .padding(.horizontal, 14).frame(height: 42)
-                RowDivider()
-                HStack {
-                    Text(app.t("settings.keepPartial")).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                    Spacer()
-                    Pill(text: app.t("settings.on"), tint: theme.green)
-                }
-                .padding(.horizontal, 14).frame(height: 42)
+                SettingsToggleRow(title: app.t("settings.keepSource"), subtitle: app.t("settings.keepSourceNote"), isOn: binding(\.keepSourceMedia))
             }
+            Text(app.t("settings.fileHint")).font(app.font(12)).foregroundStyle(theme.text2)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     // MARK: Languages
 
     private var languagesSection: some View {
-        let langs = app.installedModels.flatMap { $0.model?.langs ?? [] }
+        let langs = app.languageChoices().filter { $0.id != "auto" }
         return VStack(alignment: .leading, spacing: 12) {
             SettingsCard {
-                ForEach(Array(langs.enumerated()), id: \.element.code) { i, l in
+                ForEach(Array(langs.enumerated()), id: \.element.id) { i, l in
                     if i > 0 { RowDivider() }
                     HStack(spacing: 10) {
                         CarbonIcon(name: "globe", size: 13).foregroundStyle(theme.text2)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(l.native).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                            Text("\(l.en) · \(l.code)").font(app.font(11.5)).foregroundStyle(theme.text2)
+                            Text(l.label).font(app.font(13, .medium)).foregroundStyle(theme.text)
+                            Text(l.id.uppercased()).font(app.font(12)).foregroundStyle(theme.text2)
                         }
                         Spacer()
-                        Toggle("", isOn: Binding(get: { app.settings.preferredLanguages.contains(l.code) }, set: { on in
+                        Toggle(l.label, isOn: Binding(get: { app.settings.preferredLanguages.contains(l.id) }, set: { on in
                             app.applySettings { s in
-                                if on { if !s.preferredLanguages.contains(l.code) { s.preferredLanguages.append(l.code) } }
-                                else { s.preferredLanguages.removeAll { $0 == l.code } }
+                                if on { if !s.preferredLanguages.contains(l.id) { s.preferredLanguages.append(l.id) } }
+                                else { s.preferredLanguages.removeAll { $0 == l.id } }
                             }
-                        })).toggleStyle(CarbonToggleStyle())
+                        })).toggleStyle(.switch).labelsHidden().controlSize(.small).tint(theme.accent)
                     }
                     .padding(.horizontal, 14).frame(height: 44)
                 }
             }
+            Button(app.t("settings.manageModels")) { app.go(.models) }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
             Text(app.t("settings.preferredHint")).font(app.font(11.5)).foregroundStyle(theme.text3).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -284,10 +262,11 @@ struct SettingsView: View {
 
     private var editorSection: some View {
         VStack(alignment: .leading, spacing: 12) {
+            EditorPreview().padding(.bottom, 6)
             SettingsCard {
                 HStack(spacing: 12) {
                     Text(app.t("settings.textSize")).font(app.font(13, .medium)).foregroundStyle(theme.text).frame(width: 150, alignment: .leading)
-                    Slider(value: binding(\.editorFontSize), in: 13...26, step: 1)
+                    Slider(value: binding(\.editorFontSize), in: 13...26, step: 1).accessibilityLabel(app.t("settings.textSize"))
                     Text(app.num("\(Int(app.settings.editorFontSize)) pt")).font(.system(size: 12.5, weight: .medium).monospacedDigit()).foregroundStyle(theme.text2).frame(width: 46, alignment: .trailing)
                 }
                 .padding(.horizontal, 14).frame(height: 46)
@@ -297,8 +276,7 @@ struct SettingsView: View {
                 SettingsToggleRow(title: app.t("settings.markEdits"), subtitle: app.tOr("settings.markEditsNote", "Shows the untouched engine text under edited paragraphs.", "متن دست‌نخورده موتور را زیر پاراگراف‌های ویرایش‌شده نشان می‌دهد."), isOn: binding(\.markEdits))
                 RowDivider()
                 SettingsToggleRow(title: app.t("settings.autosave"), subtitle: app.t("settings.autosaveNote"), isOn: binding(\.autosave))
-                RowDivider()
-                SettingsToggleRow(title: app.t("settings.persianDigits"), isOn: binding(\.persianDigits))
+
             }
         }
     }
@@ -347,10 +325,7 @@ struct SettingsView: View {
                 SettingsToggleRow(title: app.t("settings.keepModel"), isOn: binding(\.keepModelLoaded))
                 RowDivider()
                 StepperRow(label: app.tOr("settings.maxLoaded", "Models kept in memory", "مدل‌های نگه‌داشته‌شده در حافظه"), value: Double(app.settings.maxLoadedModels), range: 1...3, step: 1) { v in app.applySettings { $0.maxLoadedModels = Int(v) } }
-                RowDivider()
-                SettingsToggleRow(title: app.t("settings.lowCpuLive"), isOn: binding(\.liveLowCpu))
-                RowDivider()
-                SettingsToggleRow(title: app.tOr("settings.keepSource", "Keep imported media in the project folder", "نگه‌داشتن رسانه واردشده در پوشه پروژه"), subtitle: app.tOr("settings.keepSourceNote", "Copies imported files so transcripts keep working if the original is moved.", "فایل‌های واردشده را کپی می‌کند تا با جابه‌جایی فایل اصلی، رونوشت‌ها از کار نیفتند."), isOn: binding(\.keepSourceMedia))
+                .disabled(!app.settings.keepModelLoaded)
             }
             Text(app.t("settings.threadsNote")).font(app.font(11.5)).foregroundStyle(theme.text3).fixedSize(horizontal: false, vertical: true)
             Button(app.tOr("settings.reloadEngine", "Apply thread changes now", "اعمال تغییرات رشته‌ها همین حالا")) {
@@ -374,7 +349,7 @@ struct SettingsView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 7)
             }
-            HStack(spacing: 8) {
+            FlowLayout(spacing: 8) {
                 Button(app.t("settings.showFolder")) { NSWorkspace.shared.open(AppPaths.supportDir) }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
                 Button(app.t("settings.exportAll")) { app.exportAllProjects() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true)).disabled(app.projects.isEmpty)
                 Button(app.t("settings.clearCache")) { app.clearCaches() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true)).disabled(!app.canChangeModels)
@@ -426,14 +401,14 @@ struct SettingsView: View {
                 RowDivider()
                 InfoRow(label: app.t("settings.runtime"), value: "SwiftUI + AppKit · arm64")
                 RowDivider()
-                InfoRow(label: app.t("settings.macOS"), value: "macOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.patchVersion) · \(SystemInfo.machine)")
+                InfoRow(label: app.t("settings.systemVersion"), value: "macOS \(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.minorVersion).\(ProcessInfo.processInfo.operatingSystemVersion.patchVersion) · \(SystemInfo.machine)")
                 RowDivider()
                 InfoRow(label: app.t("models.installed"), value: app.num(app.installedModels.count))
             }
             VStack(alignment: .leading, spacing: 4) {
-                Text(app.t("nav.sections")).hidden()
                 Text(app.diagnosticReport.isEmpty ? "…" : app.diagnosticReport)
                     .font(.system(size: 11.5, design: .monospaced))
+                    .environment(\.layoutDirection, .leftToRight)
                     .foregroundStyle(theme.text)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -441,10 +416,10 @@ struct SettingsView: View {
             }
             .background(RoundedRectangle(cornerRadius: 10).fill(theme.raised))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(theme.hairline, lineWidth: 1))
-            HStack(spacing: 8) {
+            FlowLayout(spacing: 8) {
                 Button(app.t("settings.copyReport")) { app.copyDiagnostics() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
                 Button(app.t("settings.exportDiag")) { app.exportDiagnostics() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
-                Button(app.t("models.checkUpdates")) { app.checkModelUpdates() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                Button(app.t("models.checkUpdates")) { app.checkModelUpdates() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true)).disabled(app.checkingUpdates || app.modelsInTransition)
             }
             Text(app.t("settings.diagNote")).font(app.font(11.5)).foregroundStyle(theme.text3).fixedSize(horizontal: false, vertical: true)
         }
@@ -489,9 +464,8 @@ struct AboutContent: View {
                     CreditRow(name: "FFmpeg 9.1", licence: "LGPL-2.1-or-later")
                     CreditRow(name: app.t("settings.mitLicence"), licence: "MIT")
                     CreditRow(name: app.t("settings.fontLicence"), licence: "OFL-1.1")
-                    HStack(spacing: 12) {
+                    FlowLayout(spacing: 10) {
                         Link("github.com/dkaraush/tinyasr", destination: URL(string: AppInfo.upstreamRepo)!)
-                        Text("·").foregroundStyle(theme.text3)
                         Link("huggingface.co/\(AppInfo.hfRepo)", destination: URL(string: "https://huggingface.co/\(AppInfo.hfRepo)")!)
                     }
                     .font(app.font(11.5)).foregroundStyle(theme.accentText)
@@ -520,7 +494,7 @@ struct AboutContent: View {
                     RowDivider()
                     InfoRow(label: app.t("settings.engine"), value: "TinyASR · API \(Int(tinyASRLibraryVersion())) · native arm64")
                     RowDivider()
-                    InfoRow(label: app.t("settings.macOS"), value: "\(AppInfo.minimumSystem)+ · arm64")
+                    InfoRow(label: app.t("settings.minimumSystem"), value: "macOS \(AppInfo.minimumSystem)+ · arm64")
                     RowDivider()
                     InfoRow(label: app.t("settings.sourceCode"), value: AppInfo.upstreamRepo.replacingOccurrences(of: "https://", with: ""))
                 }
@@ -544,12 +518,6 @@ private struct CreditRow: View {
 }
 
 extension AppState {
-    var inputDeviceName: String {
-        if let d = selectedInputDevice { return d.name }
-        if let uid = settings.inputDeviceUID, !uid.isEmpty { return tOr("live.inputUnavailable", "Selected input unavailable", "ورودی انتخاب‌شده در دسترس نیست") }
-        return AVCaptureDevice.default(for: .audio)?.localizedName ?? t("live.inputDefault")
-    }
-    func importAVFoundationIfNeeded() {}
     func reloadEngineSettings() async {
         // Applies thread/memory changes by reloading the packs that are already resident.
         guard canChangeModels else { return }
@@ -558,7 +526,7 @@ extension AppState {
         let ids = engine.loadedModelIDs()
         await engine.unloadAll()
         do {
-            for id in ids { _ = try await engine.loadModel(id) }
+            if settings.keepModelLoaded { for id in ids { _ = try await engine.loadModel(id) } }
             showToast(t("studio.saved"))
         } catch { errorMessage = error.localizedDescription }
         engineLoaded = engine.loadedModelIDs()

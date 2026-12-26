@@ -67,8 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let app = AppDelegate.sharedState else { return .terminateNow }
-        app.flushSave()
-        guard app.saveState != "error" else { return .terminateCancel }
+        guard app.flushSave() else { return .terminateCancel }
         guard app.liveStatus.isActive || app.liveSaving || app.hasPendingTake else { return .terminateNow }
         app.go(.live)
         let alert = NSAlert()
@@ -149,18 +148,21 @@ struct AppCommands: Commands {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .newItem) {
-            Button(app.t("live.new")) { app.go(.live); app.beginNewLiveRecording() }
+            Button(app.t("live.new")) { app.go(.live); if app.screen == .live { app.beginNewLiveRecording() } }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(app.liveStatus.isActive || app.liveSaving || app.modelsInTransition)
-            Button("Import Audio or Video…") { app.importPanel() }
+            Button(app.t("media.importAction")) { app.importPanel() }
                 .keyboardShortcut("o", modifiers: .command)
             Button(app.tOr("library.importBackup", "Import Transcript Backup…", "ورود پشتیبان متن…")) { app.importBackupPanel() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             Divider()
-            Button("New Transcript") { app.newEmptyTranscript() }
+            Button(app.t("studio.newTranscript")) { app.newEmptyTranscript() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
         }
         CommandGroup(after: .saveItem) {
+            Button(app.t("common.save")) { app.flushSave() }
+                .keyboardShortcut("s", modifiers: .command)
+                .disabled(app.screen != .studio || app.saveState == .saved)
             Divider()
             Button(app.t("studio.exportTitle") + "…") { app.exportSelected() }
                 .keyboardShortcut("e", modifiers: .command)
@@ -175,10 +177,10 @@ struct AppCommands: Commands {
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button("Find in Transcript") { app.openFind() }
+            Button(app.t("studio.findTranscript")) { app.openFind() }
                 .keyboardShortcut("f", modifiers: .command)
                 .disabled(app.selectedProject == nil)
-            Button("Find and Replace…") { app.openFind(replace: true) }
+            Button(app.t("studio.findReplace")) { app.openFind(replace: true) }
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(app.selectedProject == nil)
             Button("Replace All") { app.replaceAllInTranscript() }

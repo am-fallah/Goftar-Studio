@@ -141,6 +141,7 @@ extension AppState {
                 return
             }
             await engine.liveCancel()
+            engineLoaded = await engine.trimIdleModels()
             current.sessionReady = false
             liveError = error.localizedDescription
             if case AudioError.microphoneDenied = error { liveStatus = .denied } else { liveStatus = .error }
@@ -172,7 +173,7 @@ extension AppState {
         let current = take
         let sample = Array(current.pcm.prefix(480_000))
         let candidate = installedModels.first(where: { $0.id == settings.lastModel }) ?? installedModels.first
-        let candidates = languageCandidates(for: candidate?.id ?? "fa")
+        let candidates = languageCandidates(for: candidate?.id ?? "fa", preferred: settings.preferredLanguages)
         current.detecting = Task { [weak self] in
             defer { current.detecting = nil }
             guard let self else { return }
@@ -261,6 +262,7 @@ extension AppState {
             }
         }
         current.sessionReady = false
+        engineLoaded = await engine.trimIdleModels()
         livePartial = []
         liveElapsed = Double(current.pcm.count) / 16_000
         guard current.pcm.count >= 8_000 else {

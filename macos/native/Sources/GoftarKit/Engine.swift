@@ -159,6 +159,27 @@ public final class AsrEngine: @unchecked Sendable {
 
     public func loadedModelIDs() -> [String] { queue.sync { Array(models.keys) } }
 
+    /// The UI can request eviction while a file job or live session owns a model.
+    /// The serial engine queue protects file sessions. Keep the current live model.
+    public func trimIdleModels() async -> [String] {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                let preferences = SettingsStore.shared.current
+                if preferences.keepModelLoaded {
+                    if let newest = self.lastUsed.max(by: { $0.value < $1.value })?.key {
+                        self.evictIfNeeded(keeping: self.liveModelId ?? newest)
+                    }
+                } else {
+                    for key in Array(self.models.keys) where key != self.liveModelId {
+                        self.models.removeValue(forKey: key)?.free()
+                        self.lastUsed.removeValue(forKey: key)
+                    }
+                }
+                continuation.resume(returning: Array(self.models.keys))
+            }
+        }
+    }
+
     public func cancelCurrentTranscription() {
         cancelLock.lock(); currentToken?.cancel(); cancelLock.unlock()
     }
@@ -322,7 +343,7 @@ public final class AsrEngine: @unchecked Sendable {
     }
 }
 
-public func languageCandidates(for modelId: String) -> String {
+public func languageCandidates(for modelId: String, preferred: [String] = []) -> String {
     let catalog = Catalog.shared.model(modelId)?.langs.map { $0.code } ?? []
     // Allow TinyLID to choose among every installed pack's languages, like the Web 2.0 release.
     var codes = catalog
@@ -336,5 +357,8 @@ public func languageCandidates(for modelId: String) -> String {
     for inst in ordered {
         if let langs = Catalog.shared.model(inst.id)?.langs { for l in langs where !codes.contains(l.code) { codes.append(l.code) } }
     }
-    return codes.joined(separator: ",")
+    let available = Set(installed.flatMap { $0.model?.langs.map(\.code) ?? [] })
+    let all = codes.filter { available.contains($0) }
+    let chosen = all.filter { preferred.contains($0) }
+    return (chosen.isEmpty ? all : chosen).joined(separator: ",")
 }

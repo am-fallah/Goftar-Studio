@@ -48,11 +48,10 @@ enum LegalTexts {
             candidates.append(r.appendingPathComponent("legal/\(file)"))
             candidates.append(r.appendingPathComponent(file))
         }
-        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
-        candidates.append(cwd.appendingPathComponent("native/Resources/legal/\(file)"))
-        candidates.append(cwd.appendingPathComponent("Resources/legal/\(file)"))
-        if let exe = Bundle.main.executableURL {
-            candidates.append(exe.deletingLastPathComponent().appendingPathComponent("../../../Resources/legal/\(file)").standardizedFileURL)
+        if Bundle.main.bundleURL.pathExtension != "app" {
+            let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
+            candidates.append(cwd.appendingPathComponent("native/Resources/legal/\(file)"))
+            candidates.append(cwd.appendingPathComponent("Resources/legal/\(file)"))
         }
         for u in candidates {
             if let s = try? String(contentsOf: u, encoding: .utf8) { return s }

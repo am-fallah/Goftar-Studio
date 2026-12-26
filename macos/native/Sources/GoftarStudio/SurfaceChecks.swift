@@ -66,6 +66,81 @@ extension PhaseFourChecks {
         app.selectedModelID = nil
     }
 
+    func settings() async throws {
+        app.go(.settings)
+        let defaults = app.settings
+        app.applySettings {
+            $0.recordingLanguage = "en"
+            $0.recordingQuality = .fast
+            $0.defaultQuality = .accurate
+            $0.defaultExportFormat = .vtt
+            $0.startScreen = "library"
+        }
+        try check(app.liveLanguageOption == "en" && app.liveQuality == .fast && app.mediaQuality == .accurate &&
+                  app.exportFormat == .vtt, "Recording, file and export defaults update independently")
+        let data = try Data(contentsOf: AppPaths.settingsFile)
+        let saved = try JSONDecoder().decode(AppSettings.self, from: data)
+        try check(saved == app.settings, "Settings round trip preserves workspace and quality choices")
+        var earlier = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        for key in ["recordingLanguage", "recordingQuality", "startScreen"] { earlier[key] = nil }
+        let older = try JSONDecoder().decode(AppSettings.self, from: JSONSerialization.data(withJSONObject: earlier))
+        try check(older.recordingQuality == nil && older.defaultQuality == .accurate, "Earlier preferences still decode")
+        app.applySettings { $0 = defaults }
+        for (scheme, language) in [(ThemeMode.light, UILanguage.en), (.dark, .fa)] {
+            await appearance(scheme, language)
+            if language == .fa { await size(1000, 660, sidebar: 320) } else { await size() }
+            for section in SettingsSection.allCases {
+                app.settingsSection = section
+                let prefix = language == .fa ? "min-" : ""
+                try await snap("settings-\(section.rawValue)-\(prefix)\(scheme.rawValue)-\(language.rawValue)")
+            }
+        }
+        await size()
+        app.settingsSection = .appearance
+        try await snap("settings-appearance-dark-fa")
+        app.settingsSection = .editor
+        app.applySettings { $0.editorFontSize = 21 }
+        try await snap("settings-editor-dark-fa")
+        await appearance(.dark, .en)
+        await size(1000, 660, collapsed: true)
+        app.settingsSection = .appearance
+        try await snap("settings-appearance-min-dark-en-collapsed")
+        await appearance(.system, .en)
+        try await snap("settings-appearance-min-system-en-collapsed")
+        app.applySettings { $0 = defaults }
+        await size()
+        await app.refreshDiagnostics()
+        try check(!app.diagnosticReport.contains(AppPaths.supportDir.path), "Diagnostic text omits data paths")
+
+        app.applySettings { $0.autosave = false }
+        app.newEmptyTranscript()
+        guard let draft = app.selectedProject else { throw EngineError("Missing new draft") }
+        app.updateSelectedProject { $0.name = "Manual edit" }
+        await SnapshotRunner.sleep(430)
+        app.refreshProjects()
+        _ = app.copySelectedExport()
+        let persisted = try app.projectStore.load(draft.id)
+        try check(app.selectedProject?.name == "Manual edit" && persisted?.name == draft.name && app.saveState == .dirty,
+                  "Manual edits survive refresh and copy without an implicit write")
+        try check(try app.flushSave() && app.projectStore.load(draft.id)?.name == "Manual edit",
+                  "Manual Save writes current content")
+        app.updateSelectedProject(debounce: false) { $0.name = "Protected edit" }
+        try testTrigger(true)
+        app.go(.library)
+        try check(app.screen == .studio && app.selectedProject?.name == "Protected edit" && app.saveState == .error,
+                  "A failed save blocks navigation and keeps the edit visible")
+        app.errorMessage = nil
+        try testTrigger(false)
+        app.go(.library)
+        try check(try app.projectStore.load(draft.id)?.name == "Protected edit" && app.screen == .library,
+                  "Retry saves before leaving the editor")
+        app.openProject(draft.id)
+        app.updateSelectedProject { $0.name = "Autosaved edit" }
+        app.applySettings { $0.autosave = true }
+        try await wait("Enabling autosave flushes pending edits") { app.saveState == .saved }
+        try check(try app.projectStore.load(draft.id)?.name == "Autosaved edit", "Autosave round trip")
+    }
+
     func surfaces() async throws {
         try await emptyWorkspaces()
         try await mediaAndLibrary()
