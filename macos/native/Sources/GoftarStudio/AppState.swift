@@ -103,6 +103,15 @@ final class AppState: ObservableObject {
 
     @Published var jobs: [MediaJob] = []
     @Published var queueProcessing = false
+    @Published var mediaLanguageOverride: String?
+    @Published var mediaQualityOverride: QualityMode?
+
+    var mediaLanguage: String {
+        if let code = mediaLanguageOverride { return code }
+        if settings.autoDetectLanguage { return "auto" }
+        return Catalog.shared.model(settings.lastModel)?.langs.first?.code ?? "fa"
+    }
+    var mediaQuality: QualityMode { mediaQualityOverride ?? settings.defaultQuality }
 
     @Published var liveStatus: LiveStatus = .ready
     @Published var liveCommitted: [AsrWord] = []
@@ -859,6 +868,17 @@ final class AppState: ObservableObject {
         liveStatus = .ready
     }
 
+    func languageChoices() -> [(id: String, label: String)] {
+        var items: [(id: String, label: String)] = [("auto", t("live.auto"))]
+        var seen = Set<String>()
+        let models = installedModels.compactMap(\.model).sorted { $0.id == "fa" && $1.id != "fa" }
+        for lang in models.flatMap(\.langs) where seen.insert(lang.code).inserted {
+            let label = lang.code == "fa" ? "فارسی" : lang.code == "en" ? "English" : (isRTL ? lang.native : lang.en)
+            items.append((lang.code, label))
+        }
+        return items
+    }
+
     func liveLanguageChoices() -> [(id: String, label: String, sub: String)] {
         var out: [(String, String, String)] = [("fa", "فارسی", "fa · v2")]
         if installedModels.contains(where: { $0.id == "en-ru-uk" }) { out.append(("en", "English", "en · v2")) }
@@ -1103,9 +1123,11 @@ final class AppState: ObservableObject {
                   values.isRegularFile == true else { continue }
             var job = MediaJob(name: source.lastPathComponent, url: source, kind: .audio,
                                container: source.pathExtension.uppercased(), size: Int64(values.fileSize ?? 0))
-            job.modelId = settings.lastModel
-            job.quality = settings.defaultQuality
-            job.autoDetect = settings.autoDetectLanguage
+            let language = mediaLanguage
+            job.autoDetect = language == "auto"
+            job.language = job.autoDetect ? nil : language
+            job.modelId = job.autoDetect ? settings.lastModel : pickModel(forLanguage: language)
+            job.quality = mediaQuality
             job.keepSource = settings.keepSourceMedia
             jobs.append(job); added += 1
         }
@@ -1145,6 +1167,7 @@ final class AppState: ObservableObject {
         do {
             let inspection = try await AudioDecoder.inspect(url: url, token: token)
             guard !token.isCancelled else { return }
+            guard inspection.streams.contains(where: \.decodable) else { throw AudioError.unsupportedCodec }
             let needsChoice = inspection.streams.count > 1 && job.selectedStreamID == nil
             updateJob(id) { j in
                 j.container = inspection.container
@@ -1174,7 +1197,10 @@ final class AppState: ObservableObject {
             var modelId = job.modelId.isEmpty ? settings.lastModel : job.modelId
             if !installedModels.contains(where: { $0.id == modelId }) { modelId = installedModels.first?.id ?? "fa" }
             if Catalog.shared.model(modelId) == nil { modelId = "fa" }
-            var language: String? = nil
+            var language: String? = job.autoDetect ? nil : job.language
+            if let code = language, Catalog.shared.model(modelId)?.langs.contains(where: { $0.code == code }) != true {
+                throw EngineError(t("media.missingModel"))
+            }
             var detected: String? = nil
             var confidence: Double? = nil
             if job.autoDetect {
@@ -1198,7 +1224,7 @@ final class AppState: ObservableObject {
             guard !token.isCancelled else { return }
             engineLoaded = engine.loadedModelIDs()
             let t0 = Date()
-            let result = try await engine.transcribeFile(modelId: modelId, language: lang, beam: job.quality.beam, source: decoded.pcm, token: token, progress: { frac, pos in
+            let result = try await engine.transcribeFile(modelId: modelId, language: lang, beam: job.quality.beam, source: decoded.pcm, token: token, progress: { [weak self] frac, pos in
                 let elapsed = Date().timeIntervalSince(t0)
                 Task { @MainActor [weak self] in
                     self?.updateJob(id) { j in

@@ -15,34 +15,38 @@ struct MediaView: View {
         nonmutating set { _dropActive.wrappedValue = newValue }
     }
 
-    private var activeCount: Int { app.activeJobCount }
     private var finishedCount: Int { app.jobs.filter { $0.status == .done || $0.status == .failed || $0.status == .cancelled }.count }
 
     var body: some View {
         VStack(spacing: 0) {
             ScreenTopBar(title: app.t("media.title")) {
-                Button(app.t("media.clearDone")) { clearFinished() }
-                    .buttonStyle(CarbonButtonStyle(variant: .ghost, compact: true))
-                    .disabled(finishedCount == 0)
-                Button {
-                    app.importPanel()
-                } label: {
-                    HStack(spacing: 6) { CarbonIcon(name: "plus", size: 11, weight: .semibold); Text(app.t("media.choose")) }
+                if !app.jobs.isEmpty {
+                    if finishedCount > 0 {
+                        Button(app.t("media.clearDone")) { clearFinished() }
+                            .buttonStyle(CarbonButtonStyle(variant: .ghost, compact: true))
+                    }
+                    Button { app.importPanel() } label: {
+                        HStack(spacing: 6) { CarbonIcon(name: "plus", size: 11, weight: .semibold); Text(app.t("media.add")) }
+                    }
+                    .buttonStyle(CarbonButtonStyle(variant: .primary, compact: true))
                 }
-                .buttonStyle(CarbonButtonStyle(variant: .primary, compact: true))
             }
             if app.jobs.isEmpty { emptyQueue } else { queue }
         }
         .background(theme.content)
         .overlay {
             if dropActive {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(theme.accent, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
-                    .background(RoundedRectangle(cornerRadius: 14).fill(theme.accentSoft.opacity(0.35)))
-                    .overlay(Text(app.t("media.dropActive")).font(app.font(15, .semibold)).foregroundStyle(theme.accentText))
-                    .padding(14)
-                    .allowsHitTesting(false)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(theme.content.opacity(0.94))
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(theme.accent, style: StrokeStyle(lineWidth: 2, dash: [8, 5]))
+                    Label(app.t("media.dropActive"), systemImage: "plus.circle.fill")
+                        .font(app.font(18, .semibold)).foregroundStyle(theme.accentText)
+                }
+                .padding(16).allowsHitTesting(false)
+                .transition(.opacity)
             }
         }
+        .animation(app.reduceMotion ? nil : .easeOut(duration: 0.13), value: dropActive)
         .onDrop(of: [.fileURL], isTargeted: _dropActive.projectedValue) { providers in handleDrop(providers) }
     }
 
@@ -69,59 +73,53 @@ struct MediaView: View {
     // MARK: Empty
 
     private var emptyQueue: some View {
-        VStack(spacing: 0) {
-            Spacer(minLength: 16)
-            VStack(spacing: 0) {
-                ZStack {
-                    Circle().fill(theme.accentSoft).frame(width: 58, height: 58)
-                    CarbonIcon(name: "arrow.down.doc", size: 23, weight: .regular).foregroundStyle(theme.accentText)
-                }
-                .padding(.bottom, 16)
-                Text(app.t("media.dropTitle")).font(app.font(18, .semibold)).foregroundStyle(theme.text).multilineTextAlignment(.center).padding(.bottom, 7)
-                Text(app.t("media.noMediaBody")).font(app.font(13)).foregroundStyle(theme.text2).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
-                Text(app.t("media.formats")).font(app.font(11.5)).foregroundStyle(theme.text3).multilineTextAlignment(.center).frame(maxWidth: 460).fixedSize(horizontal: false, vertical: true).padding(.bottom, 18)
-                Button {
-                    app.importPanel()
-                } label: {
-                    HStack(spacing: 6) { CarbonIcon(name: "folder", size: 13); Text(app.t("media.choose")).font(app.font(13, .semibold)) }
+        EmptyWorkspace(art: .mediaImport, title: app.t("media.dropTitle"), detail: app.t("media.noMediaBody")) {
+            VStack(spacing: 17) {
+                SpeechControls()
+                Button { app.importPanel() } label: {
+                    HStack(spacing: 7) {
+                        CarbonIcon(name: "folder", size: 14)
+                        Text(app.t("media.choose")).font(app.font(14, .semibold))
+                    }
+                    .padding(.horizontal, 8).frame(minHeight: 22)
                 }
                 .buttonStyle(CarbonButtonStyle(variant: .primary))
-                Text(app.t("media.panelNote")).font(app.font(11.5)).foregroundStyle(theme.text3).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
+                .help(app.t("media.formats"))
+                Text(app.t("media.formats")).font(app.font(12)).foregroundStyle(theme.text3)
+                    .multilineTextAlignment(.center).frame(maxWidth: 420)
+                    .environment(\.layoutDirection, .leftToRight)
             }
-            .frame(maxWidth: 560)
-            .padding(.horizontal, 24)
-            Spacer(minLength: 24)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-    // MARK: Queue
 
     private var queue: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
-                Text(app.t("media.queue")).font(app.font(13, .semibold)).foregroundStyle(theme.text)
-                Text(app.tOr("media.filesCount", "\(app.jobs.count) files", "\(app.jobs.count) فایل")).font(app.font(12)).foregroundStyle(theme.text3)
-                Spacer()
-                if activeCount > 0 {
-                    Pill(text: app.tOr("media.activeCount", "\(activeCount) active", "\(activeCount) فعال"), tint: theme.accent)
-                }
+                Text(app.t("media.queue")).font(app.font(15, .semibold)).foregroundStyle(theme.text)
+                Text(app.num(app.jobs.count)).font(app.font(13)).foregroundStyle(theme.text3)
+                Spacer(minLength: 4)
+                Text(app.t("media.forNext")).font(app.font(12)).foregroundStyle(theme.text2)
+                SpeechControls()
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 16)
-            .padding(.bottom, 10)
+            .padding(.horizontal, 24).frame(height: 66)
 
             ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(app.jobs) { job in JobCard(job: job) }
-                    if finishedCount > 0 {
-                        Text(app.t("media.emptyQueue")).font(app.font(12)).foregroundStyle(theme.text3).padding(.top, 8)
+                LazyVStack(spacing: 0) {
+                    ForEach(app.jobs) { job in
+                        JobCard(job: job)
+                        Hairline().padding(.leading, 62)
                     }
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 24)
+                .padding(.horizontal, 12).padding(.bottom, 20)
+            }
+            if app.jobs.contains(where: { $0.status == .done }) {
+                Hairline()
+                Text(app.t("media.emptyQueue")).font(app.font(12)).foregroundStyle(theme.text2)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 22).frame(height: 36)
             }
         }
+        .frame(maxWidth: 1080)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -143,7 +141,7 @@ private struct JobCard: View {
         HStack(alignment: .center, spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.control).frame(width: 36, height: 36)
-                CarbonIcon(name: isVideo ? "film" : "waveform", size: 15).foregroundStyle(theme.text2)
+                CarbonIcon(name: isVideo ? "film" : "waveform", size: 15).foregroundStyle(job.status.isActive ? theme.accentText : theme.text2)
             }
             VStack(alignment: .leading, spacing: 5) {
                 Text(job.name)
@@ -151,13 +149,13 @@ private struct JobCard: View {
                 metaRow
                 statusArea
             }
-            Spacer(minLength: 10)
-            actions
+            .frame(maxWidth: .infinity, alignment: .leading)
+            actions.fixedSize()
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.raised))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(job.status.isActive ? theme.hairlineStrong : theme.hairline, lineWidth: 1))
+        .padding(.vertical, 16)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hovering ? theme.hover : .clear))
+        .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu {
             if job.status == .choosing {
@@ -167,7 +165,7 @@ private struct JobCard: View {
                     }
                 }
             }
-            if job.projectID != nil { Button(app.t("media.openTranscript")) { app.openJobTranscript(job.id) } }
+            if let id = job.projectID, app.projects.contains(where: { $0.id == id }) { Button(app.t("media.openTranscript")) { app.openJobTranscript(job.id) } }
             if job.status == .cancelled || job.status == .failed { Button(app.t("media.retry")) { app.retryJob(job.id) } }
             Button(app.t("common.copy")) { copyDetails() }
             Divider()
@@ -176,9 +174,9 @@ private struct JobCard: View {
     }
 
     private func trackLabel(_ s: AudioStreamInfo) -> String {
-        var parts = ["\(app.t("media.trackN")) \(s.audioIndex)"]
+        var parts = ["\(app.t("media.trackN")) \(app.num(s.audioIndex))"]
         if let t = s.title, !t.isEmpty { parts.append(t) }
-        if let l = s.language, !l.isEmpty { parts.append(l) }
+        if let l = s.language, !l.isEmpty, l != "und" { parts.append(Locale(identifier: app.settings.uiLanguage.localeIdentifier).localizedString(forLanguageCode: l) ?? l) }
         parts.append(s.codec.uppercased()); parts.append(app.t("media.channels", ["n": app.num(s.channels)]))
         return parts.joined(separator: " · ")
     }
@@ -223,8 +221,10 @@ private struct JobCard: View {
                     Text("\(app.num(job.words)) \(app.t("common.words"))")
                 }
                 if job.streams.count > 1 {
-                    Pill(text: app.tOr("media.tracksCount", "\(job.streams.count) audio tracks", "\(job.streams.count) ترک صوتی"), tint: theme.accent)
-                        .padding(.leading, 2)
+                    if let s = job.streams.first(where: { $0.id == job.selectedStreamID }), job.status != .choosing {
+                        dot
+                        Text(app.t("media.trackN") + " " + app.num(s.audioIndex)).lineLimit(1)
+                    }
                 }
             }
             HStack(spacing: 6) {
@@ -264,10 +264,8 @@ private struct JobCard: View {
         case .decoding, .detecting, .transcribing:
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    Text(progressLabel).font(app.font(12)).foregroundStyle(theme.text2)
-                    if job.status == .transcribing && job.rtf > 0 {
-                        Text(String(format: "%@%.1f×", app.tOr("media.speedPrefix", "", ""), job.rtf)).font(app.font(12, .medium)).foregroundStyle(theme.text2)
-                    }
+                    Text(app.t(job.status.key)).font(app.font(12, .medium)).foregroundStyle(theme.accentText)
+
                 }
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -288,7 +286,7 @@ private struct JobCard: View {
             }
             .padding(.top, 2)
         case .done:
-            if job.usedFFmpeg && isVideo {
+            if isVideo && job.usedFFmpeg {
                 Text(app.t("media.audioOnly")).font(app.font(12)).foregroundStyle(theme.text2)
             }
         case .failed:
@@ -303,17 +301,6 @@ private struct JobCard: View {
                 Text(job.detail.isEmpty ? app.t("media.cancelled") : job.detail).font(app.font(12)).foregroundStyle(theme.text2)
             }
             .padding(.top, 1)
-        }
-    }
-
-    private var progressLabel: String {
-        switch job.status {
-        case .decoding: return app.t("media.decoding")
-        case .detecting: return app.t("media.detecting")
-        case .transcribing:
-            if job.detail.hasPrefix("transcribing:") { return app.t("media.transcribing") }
-            return app.t("media.transcribing")
-        default: return ""
         }
     }
 
@@ -341,8 +328,11 @@ private struct JobCard: View {
                 Button { app.cancelJob(job.id) } label: { CarbonIcon(name: "xmark", size: 13) }
                     .buttonStyle(CarbonIconButtonStyle()).help(app.t("media.cancelJob"))
             case .done:
-                Button(app.t("media.openTranscript")) { app.openJobTranscript(job.id) }
-                    .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                CarbonIcon(name: "checkmark.circle.fill", size: 14).foregroundStyle(theme.green).accessibilityLabel(app.t("media.done"))
+                if let id = job.projectID, app.projects.contains(where: { $0.id == id }) {
+                    Button(app.t("media.openTranscript")) { app.openJobTranscript(job.id) }
+                        .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                }
                 Button { app.removeJob(job.id) } label: { CarbonIcon(name: "xmark", size: 12) }
                     .buttonStyle(CarbonIconButtonStyle(size: 24)).help(app.t("media.removeFile"))
             case .failed, .cancelled:

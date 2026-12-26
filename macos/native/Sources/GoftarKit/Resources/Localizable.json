@@ -122,7 +122,7 @@
   "media.dropTitle": "Drop audio or video here",
   "media.dropOr": "or",
   "media.choose": "Choose Files…",
-  "media.formats": "WAV, M4A, MP3, FLAC, MP4, MOV, MKV, AVI and more",
+  "media.formats": "WAV, MP3, M4A, FLAC, MP4, MOV, MKV, AVI, WebM, TS…",
   "media.queue": "Queue",
   "media.importing": "Importing",
   "media.clearDone": "Clear finished",
@@ -159,7 +159,7 @@
   "media.stageEmpty": "Select a file to preview it here",
   "media.preview": "Preview",
   "media.noMediaTitle": "No files in the queue",
-  "media.noMediaBody": "Drop a recording here, or choose a file. Imported media stays on this Mac.",
+  "media.noMediaBody": "Transcription starts on this Mac when you add a file.",
   "studio.untitled": "Untitled transcript",
   "studio.transcript": "Transcript",
   "studio.subtitles": "Subtitles",
@@ -495,7 +495,7 @@
   "media.tracksN": "{n} audio tracks",
   "media.activeN": "{n} active",
   "media.added": "Added to queue: {name}",
-  "media.previewHint": "The queue shows file progress only. Preview is part of the Phase Two scope.",
+  "media.previewHint": "Transcription uses the selected audio track.",
   "live.micPath": "System Settings › Privacy & Security › Microphone",
   "studio.new": "New transcript",
   "studio.findNone": "No matches",
@@ -566,7 +566,10 @@
   "library.noText": "No transcript yet",
   "studio.emptyTitle": "Start a transcript",
   "studio.noSelection": "Create a transcript or open a project to edit text and subtitles.",
-  "studio.chooseProject": "Choose from Library"
+  "studio.chooseProject": "Choose from Library",
+  "media.forNext": "New files",
+  "media.missingModel": "Install the selected language pack in Models and try again.",
+  "settings.manageModels": "Manage models…"
  },
  "fa": {
   "app.name": "گفتار استودیو",
@@ -691,7 +694,7 @@
   "media.dropTitle": "فایل صوتی یا ویدیویی را اینجا رها کنید",
   "media.dropOr": "یا",
   "media.choose": "انتخاب فایل‌ها…",
-  "media.formats": "WAV، M4A، MP3، FLAC، MP4، MOV، MKV، AVI و بیشتر",
+  "media.formats": "WAV, MP3, M4A, FLAC, MP4, MOV, MKV, AVI, WebM, TS…",
   "media.queue": "صف",
   "media.importing": "در حال افزودن",
   "media.clearDone": "پاک کردن تمام‌شده‌ها",
@@ -728,7 +731,7 @@
   "media.stageEmpty": "برای پیش‌نمایش، فایلی را انتخاب کنید",
   "media.preview": "پیش‌نمایش",
   "media.noMediaTitle": "صف خالی است",
-  "media.noMediaBody": "فایل ضبط‌شده را اینجا رها کنید یا فایلی برگزینید. فایل‌ها روی همین مک می‌مانند.",
+  "media.noMediaBody": "با افزودن فایل، تبدیل گفتار به متن روی همین مک شروع می‌شود.",
   "studio.untitled": "متن بی‌عنوان",
   "studio.transcript": "متن",
   "studio.subtitles": "زیرنویس",
@@ -1064,7 +1067,7 @@
   "media.tracksN": "{n} مسیر صوتی",
   "media.activeN": "{n} در جریان",
   "media.added": "به صف افزوده شد: {name}",
-  "media.previewHint": "صف فقط پیشرفت فایل را نشان می‌دهد. پیش‌نمایش در دامنهٔ فاز دو است.",
+  "media.previewHint": "متن از مسیر صوتی انتخاب‌شده تهیه می‌شود.",
   "live.micPath": "تنظیمات سیستم › حریم خصوصی و امنیت › میکروفون",
   "studio.new": "متن تازه",
   "studio.findNone": "تطابقی نیست",
@@ -1135,6 +1138,9 @@
   "library.noText": "هنوز متنی ندارد",
   "studio.emptyTitle": "نوشتن متن را شروع کنید",
   "studio.noSelection": "متن تازه‌ای بسازید یا برای ویرایش متن و زیرنویس پروژه‌ای باز کنید.",
-  "studio.chooseProject": "انتخاب از کتابخانه"
+  "studio.chooseProject": "انتخاب از کتابخانه",
+  "media.forNext": "فایل‌های بعدی",
+  "media.missingModel": "بستهٔ زبان انتخابی را در بخش مدل‌ها نصب کنید و دوباره تلاش کنید.",
+  "settings.manageModels": "مدیریت مدل‌ها…"
  }
 }
