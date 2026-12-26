@@ -28,7 +28,7 @@ struct SettingsView: View {
                     }
                     .frame(maxWidth: 640, alignment: .leading)
                     .frame(maxWidth: .infinity, alignment: .center)
-                    .padding(.horizontal, 32)
+                    .padding(.horizontal, 24)
                     .padding(.top, 28)
                     .padding(.bottom, 48)
                 }
@@ -36,6 +36,7 @@ struct SettingsView: View {
             }
         }
         .background(theme.content)
+        .onAppear { app.refreshInputDevices() }
     }
 
     private var sectionList: some View {
@@ -59,7 +60,7 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 10)
         .padding(.top, 14)
-        .frame(width: 214)
+        .frame(width: 190)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(theme.panel)
         .overlay(alignment: .trailing) { Rectangle().fill(theme.hairline).frame(width: 1) }
@@ -155,6 +156,8 @@ struct SettingsView: View {
                 }
                 .padding(.horizontal, 14).frame(height: 46)
                 RowDivider()
+                SettingsToggleRow(title: app.t("settings.reduceMotion"), subtitle: app.t("settings.reduceMotionNote"), isOn: binding(\.reduceMotion))
+                RowDivider()
                 SettingsToggleRow(title: app.t("settings.persianDigits"), subtitle: app.tOr("settings.persianDigitsNote", "Shows counts, durations and cue times with Persian digits.", "شمارش‌ها، مدت‌ها و زمان زیرنویس‌ها را با ارقام فارسی نشان می‌دهد."), isOn: binding(\.persianDigits))
             }
         }
@@ -168,9 +171,34 @@ struct SettingsView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(app.t("settings.inputDevice")).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                        Text(app.inputDeviceName).font(app.font(11.5)).foregroundStyle(theme.text2)
+                        Text(app.inputDeviceName).font(app.font(11.5)).foregroundStyle(theme.text2).lineLimit(1).truncationMode(.tail)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
+                    Menu {
+                        ForEach(app.inputDevices) { d in
+                            Button {
+                                app.selectInputDevice(d.uid)
+                            } label: {
+                                Text((d.uid == app.settings.inputDeviceUID || (app.settings.inputDeviceUID == nil && d.isDefault)) ? "\(d.name) ✓" : d.name)
+                            }
+                        }
+                        if app.settings.inputDeviceUID != nil {
+                            Divider()
+                            Button(app.t("live.inputDefault")) { app.selectInputDevice("") }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            CarbonIcon(name: "mic", size: 12).foregroundStyle(theme.text2)
+                            Text(app.inputDeviceLabel).font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(1)
+                            CarbonIcon(name: "chevron.down", size: 8.5).foregroundStyle(theme.text3)
+                        }
+                        .padding(.horizontal, 9).frame(height: 28)
+                        .background(RoundedRectangle(cornerRadius: 7).fill(theme.raised))
+                        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.hairline, lineWidth: 1))
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .disabled(app.inputDevices.isEmpty)
+                    .help(app.t("settings.inputDevice"))
                     Button(app.tOr("settings.openSound", "Sound Settings…", "تنظیمات صدا…")) {
                         if let u = URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension") { NSWorkspace.shared.open(u) }
                     }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
@@ -516,7 +544,8 @@ private struct CreditRow: View {
 
 extension AppState {
     var inputDeviceName: String {
-        importAVFoundationIfNeeded()
+        if let d = selectedInputDevice { return d.name }
+        if let uid = settings.inputDeviceUID, !uid.isEmpty { return tOr("live.inputUnavailable", "Selected input unavailable", "ورودی انتخاب‌شده در دسترس نیست") }
         return AVCaptureDevice.default(for: .audio)?.localizedName ?? t("live.inputDefault")
     }
     func importAVFoundationIfNeeded() {}

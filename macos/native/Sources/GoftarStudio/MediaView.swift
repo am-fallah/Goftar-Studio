@@ -35,9 +35,9 @@ struct MediaView: View {
         }
         .background(theme.content)
         .overlay {
-            if dropActive && !app.jobs.isEmpty {
+            if dropActive {
                 RoundedRectangle(cornerRadius: 14).strokeBorder(theme.accent, style: StrokeStyle(lineWidth: 2, dash: [7, 5]))
-                    .background(RoundedRectangle(cornerRadius: 14).fill(theme.accentSoft.opacity(0.5)))
+                    .background(RoundedRectangle(cornerRadius: 14).fill(theme.accentSoft.opacity(0.35)))
                     .overlay(Text(app.t("media.dropActive")).font(app.font(15, .semibold)).foregroundStyle(theme.accentText))
                     .padding(14)
                     .allowsHitTesting(false)
@@ -70,38 +70,29 @@ struct MediaView: View {
 
     private var emptyQueue: some View {
         VStack(spacing: 0) {
-            Spacer()
+            Spacer(minLength: 16)
             VStack(spacing: 0) {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 18, style: .continuous).fill(theme.accentSoft).frame(width: 64, height: 64)
-                    CarbonIcon(name: "arrow.down.doc", size: 24, weight: .regular).foregroundStyle(theme.accentText)
+                    Circle().fill(theme.accentSoft).frame(width: 58, height: 58)
+                    CarbonIcon(name: "arrow.down.doc", size: 23, weight: .regular).foregroundStyle(theme.accentText)
                 }
                 .padding(.bottom, 16)
-                Text(app.t("media.dropTitle")).font(app.font(18, .semibold)).foregroundStyle(theme.text).padding(.bottom, 6)
-                Text(app.t("media.noMediaBody")).font(app.font(13)).foregroundStyle(theme.text2).multilineTextAlignment(.center).frame(maxWidth: 400).padding(.bottom, 8)
-                Text(app.t("media.formats")).font(app.font(11.5)).foregroundStyle(theme.text3).padding(.bottom, 16)
+                Text(app.t("media.dropTitle")).font(app.font(18, .semibold)).foregroundStyle(theme.text).multilineTextAlignment(.center).padding(.bottom, 7)
+                Text(app.t("media.noMediaBody")).font(app.font(13)).foregroundStyle(theme.text2).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                Text(app.t("media.formats")).font(app.font(11.5)).foregroundStyle(theme.text3).multilineTextAlignment(.center).frame(maxWidth: 460).fixedSize(horizontal: false, vertical: true).padding(.bottom, 18)
                 Button {
                     app.importPanel()
                 } label: {
                     HStack(spacing: 6) { CarbonIcon(name: "folder", size: 13); Text(app.t("media.choose")).font(app.font(13, .semibold)) }
                 }
                 .buttonStyle(CarbonButtonStyle(variant: .primary))
-                Text(app.t("media.panelNote")).font(app.font(11.5)).foregroundStyle(theme.text3).padding(.top, 14)
+                Text(app.t("media.panelNote")).font(app.font(11.5)).foregroundStyle(theme.text3).multilineTextAlignment(.center).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true).padding(.top, 14)
             }
-            .frame(maxWidth: 640)
-            .padding(.vertical, 46)
-            .padding(.horizontal, 30)
-            .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(dropActive ? theme.accentSoft.opacity(0.5) : theme.raised.opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(dropActive ? theme.accent : theme.hairlineStrong, style: StrokeStyle(lineWidth: dropActive ? 2 : 1.2, dash: [7, 5]))
-            )
-            Spacer()
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 24)
+            Spacer(minLength: 24)
         }
-        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: Queue
@@ -201,41 +192,60 @@ private struct JobCard: View {
         app.showToast(app.t("common.copied"))
     }
 
+    private var containerBadge: some View {
+        Text(job.container).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.text2)
+            .padding(.horizontal, 5).padding(.vertical, 1.5)
+            .background(RoundedRectangle(cornerRadius: 4).fill(theme.control))
+    }
+
+    private var languageText: String {
+        if let lang = job.language, !lang.isEmpty { return languageName(lang) }
+        return app.settings.autoDetectLanguage ? app.t("live.auto") : languageName(Catalog.shared.model(job.modelId)?.langs.first?.code ?? "fa")
+    }
+
     private var metaRow: some View {
-        HStack(spacing: 6) {
-            Text(job.container).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(theme.text2)
-                .padding(.horizontal, 5).padding(.vertical, 1.5)
-                .background(RoundedRectangle(cornerRadius: 4).fill(theme.control))
-            if let lang = job.language, !lang.isEmpty {
-                Text(languageName(lang))
-            } else {
-                Text(app.settings.autoDetectLanguage ? app.t("live.auto") : languageName(Catalog.shared.model(job.modelId)?.langs.first?.code ?? "fa"))
-            }
-            dot
-            Text(app.qualityName(app.settings.defaultQuality))
-            if let d = job.duration {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                containerBadge
+                Text(languageText).lineLimit(1)
                 dot
-                Text(app.num(formatClock(d, hours: d >= 3600)))
+                Text(app.qualityName(app.settings.defaultQuality)).lineLimit(1)
+                if let d = job.duration {
+                    dot
+                    Text(app.num(formatClock(d, hours: d >= 3600)))
+                }
+                if job.size > 0 {
+                    dot
+                    Text(app.num(formatSizeMB(job.size)))
+                }
+                if job.words > 0 {
+                    dot
+                    Text("\(app.num(job.words)) \(app.t("common.words"))")
+                }
+                if job.streams.count > 1 {
+                    Pill(text: app.tOr("media.tracksCount", "\(job.streams.count) audio tracks", "\(job.streams.count) ترک صوتی"), tint: theme.accent)
+                        .padding(.leading, 2)
+                }
             }
-            if job.size > 0 {
-                dot
-                Text(app.num(formatSizeMB(job.size)))
+            HStack(spacing: 6) {
+                containerBadge
+                Text(languageText).lineLimit(1)
+                if let d = job.duration {
+                    dot
+                    Text(app.num(formatClock(d, hours: d >= 3600)))
+                }
+                if job.words > 0 {
+                    dot
+                    Text("\(app.num(job.words)) \(app.t("common.words"))")
+                }
             }
-            if job.words > 0 {
-                dot
-                Text("\(app.num(job.words)) \(app.t("common.words"))")
-            }
-            if job.streams.count > 1 {
-                Pill(text: app.tOr("media.tracksCount", "\(job.streams.count) audio tracks", "\(job.streams.count) ترک صوتی"), tint: theme.accent)
-                    .padding(.leading, 2)
-            }
-            if job.usedFFmpeg {
-                Pill(text: "FFmpeg")
+            HStack(spacing: 6) {
+                containerBadge
+                Text(languageText).lineLimit(1)
             }
         }
         .font(app.font(12))
         .foregroundStyle(theme.text2)
-        .lineLimit(1)
     }
 
     private var dot: some View { Text("·").foregroundStyle(theme.text3) }

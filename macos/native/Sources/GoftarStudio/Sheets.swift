@@ -228,10 +228,12 @@ struct ExportSheet: View {
                 Spacer()
                 Button { app.exportSheet = false } label: { Text(app.t("common.cancel")) }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
                 Button {
-                    app.copySelectedExport()
+                    _ = app.copyExportText()
                 } label: {
                     HStack(spacing: 6) { CarbonIcon(name: "doc.on.doc", size: 12); Text(app.t("common.copy")) }
-                }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                }
+                .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                .help(app.tOr("copy.exportHelp", "Copies the formatted output shown in the preview using the current export options.", "خروجی قالب‌بندی‌شدهٔ پیش‌نمایش را با تنظیمات فعلی رونوشت می‌کند."))
                 Button {
                     let fmt = app.exportFormat
                     app.exportSheet = false

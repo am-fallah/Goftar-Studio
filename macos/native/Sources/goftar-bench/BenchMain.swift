@@ -56,6 +56,9 @@ struct GoftarBench {
             case "decode": try await runDecode(args)
             case "store": try await runStore(args)
             case "export": try runExport(args)
+            case "waveform": try runWaveform(args)
+            case "backup": try runBackup(args)
+            case "devices": try runDevices()
             default:
                 fputs("unknown subcommand: \(args[1])\n", stderr); exit(2)
             }
@@ -335,6 +338,164 @@ struct GoftarBench {
         default:
             fputs("store: unknown action \(action)\n", stderr); exit(2)
         }
+    }
+
+    // MARK: waveform (envelope cost per captured PCM buffer)
+
+    static func runWaveform(_ args: [String]) throws {
+        guard let wavPath = arg(args, "--wav") else {
+            fputs("waveform: --wav <wav> [--capacity 64] [--bar-samples 512] [--repeats 20]\n", stderr); exit(2)
+        }
+        let capacity = intArg(args, "--capacity", 64)
+        let barSamples = intArg(args, "--bar-samples", 512)
+        let repeats = max(1, intArg(args, "--repeats", 20))
+        let wav = try WAVFile.read(url: URL(fileURLWithPath: wavPath))
+        let samples = wav.samples
+        let barsPerPass = (samples.count + barSamples - 1) / barSamples
+        // Warm-up pass (not measured) so allocation and branch prediction are settled.
+        var warm = WaveformLevels(capacity: capacity)
+        warm.ingest(samples: samples, barSamples: barSamples)
+        let t0 = nowMs()
+        var peakLevel: Float = 0
+        var maxBars = 0
+        var nonZero = 0
+        for _ in 0..<repeats {
+            var levels = WaveformLevels(capacity: capacity)
+            levels.ingest(samples: samples, barSamples: barSamples)
+            peakLevel = max(peakLevel, levels.bars.max() ?? 0)
+            maxBars = max(maxBars, levels.bars.count)
+            nonZero += levels.bars.filter { $0 > 0 }.count
+        }
+        let elapsedMs = nowMs() - t0
+        let audioSeconds = Double(samples.count) / 16000.0
+        let msPerPass = elapsedMs / Double(repeats)
+        let totalBars = barsPerPass * repeats
+        jsonPrint([
+            "wav": wavPath,
+            "samples": samples.count,
+            "audioSeconds": (audioSeconds * 1000).rounded() / 1000,
+            "capacity": capacity,
+            "barSamples": barSamples,
+            "barsPerPass": barsPerPass,
+            "repeats": repeats,
+            "maxBarsRetained": maxBars,
+            "msPerPass": (msPerPass * 1000).rounded() / 1000,
+            "usPerBar": ((elapsedMs * 1000 / Double(max(1, totalBars))) * 100).rounded() / 100,
+            "overheadPercentOfRealtime": ((msPerPass / (audioSeconds * 1000)) * 100 * 10000).rounded() / 10000,
+            "msPerAudioSecond": ((msPerPass / audioSeconds) * 1000).rounded() / 1000,
+            "peakLevel": (Double(peakLevel) * 1000).rounded() / 1000,
+            "barsPerPassAfterCapacity": min(capacity, barsPerPass),
+            "peakRSSBytes": peakRSSBytes()
+        ])
+    }
+
+    // MARK: backup (real transcript-archive round trip through SQLite)
+
+    static func runBackup(_ args: [String]) throws {
+        let action = args.count > 2 ? args[2] : "selftest"
+        let store = ProjectStore.shared
+        switch action {
+        case "seed":
+            guard let out = arg(args, "--out") else { fputs("backup seed: --out <file.goftar.json> required\n", stderr); exit(2) }
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            var p = Project(name: "Backup round trip", createdAt: now, updatedAt: now, kind: .audio, sourceName: "fa-scientists.wav", sourcePath: "/example/Downloads/fa-scientists.wav", mediaPath: "/example/Downloads/fa-scientists.wav", duration: 6.6, language: LanguageInfo(asr: "fa", detected: "fa"), modelId: "fa", segments: [
+                Segment(id: "seg-1", start: 0.4, end: 3.2, text: "دانشمندان\u{200C}ایرانی، Hello 2026!", words: [Word(text: "دانشمندان\u{200C}ایرانی،", start: 0.4, end: 1.5), Word(text: "Hello", start: 1.5, end: 2.1), Word(text: "2026!", start: 2.1, end: 3.2)], paraBreakBefore: false),
+                Segment(id: "seg-2", start: 3.4, end: 6.2, text: "خط دوم متن", words: [Word(text: "خط", start: 3.4, end: 4.0), Word(text: "دوم", start: 4.0, end: 5.1), Word(text: "متن", start: 5.1, end: 6.2)], paraBreakBefore: true)
+            ])
+            p.segments[0].originalText = "دانشمندان ایرانی Hello 2026"
+            p.segments[0].edited = true
+            p.segments[0].speaker = "گوینده ۱"
+            p.segments[1].speaker = "گوینده ۲"
+            p.cues = [Cue(id: "cue-1", start: 0.4, end: 3.2, text: "دانشمندان ایرانی، Hello 2026!"), Cue(id: "cue-2", start: 3.4, end: 6.2, text: "خط دوم متن")]
+            p.cueSettings.maxChars = 42
+            p.offset = 1.5
+            try store.save(p)
+            let text = try ProjectArchiveCodec.encode(p, date: now)
+            try text.write(to: URL(fileURLWithPath: out), atomically: true, encoding: .utf8)
+            jsonPrint(["action": "seed", "projectId": p.id, "segments": p.segments.count, "cues": p.cues?.count ?? 0, "archiveBytes": text.utf8.count, "archivePath": out, "storeCount": store.count()])
+        case "import":
+            guard let file = arg(args, "--file") else { fputs("backup import: --file <file.goftar.json> required\n", stderr); exit(2) }
+            let text = try String(contentsOfFile: file, encoding: .utf8)
+            let archive = try ProjectArchiveCodec.decode(text)
+            let restored = ProjectArchiveCodec.restoredCopy(from: archive)
+            try store.save(restored)
+            let reloaded = try store.load(restored.id)
+            let roundTrip = try ProjectArchiveCodec.encode(archive.project)
+            _ = roundTrip
+            let diff = reloadDiff(reloaded, restored)
+            let contentDiff = diff.filter { $0 != "createdAt" && $0 != "updatedAt" }
+            let deltaUs = reloaded.map { abs($0.createdAt.timeIntervalSince(restored.createdAt)) + abs($0.updatedAt.timeIntervalSince(restored.updatedAt)) } ?? -1
+            jsonPrint([
+                "action": "import",
+                "sourceProjectId": archive.project.id,
+                "restoredId": restored.id,
+                "freshId": restored.id != archive.project.id,
+                "name": restored.name,
+                "segments": restored.segments.count,
+                "cues": restored.cues?.count ?? 0,
+                "editedText": restored.segments.first?.text ?? "",
+                "originalText": restored.segments.first?.originalText ?? "",
+                "edited": restored.segments.first?.edited ?? false,
+                "speaker": restored.segments.first?.speaker ?? "",
+                "mediaPath": restored.mediaPath ?? "",
+                "sourcePath": restored.sourcePath ?? "",
+                "offset": restored.offset,
+                "contentMatches": contentDiff.isEmpty,
+                "contentDiff": contentDiff,
+                "timestampDeltaSeconds": deltaUs,
+                "storeCount": store.count()
+            ])
+        case "list":
+            let all = try store.all()
+            jsonPrint(["action": "list", "count": all.count, "projects": all.map { ["id": $0.id, "name": $0.name, "segments": $0.segments.count, "text": $0.segments.first?.text ?? "", "original": $0.segments.first?.originalText ?? "", "speaker": $0.segments.first?.speaker ?? "", "cues": $0.cues?.count ?? 0, "offset": $0.offset] as [String: Any] }])
+        case "selftest":
+            let now = Date(timeIntervalSince1970: 1_800_000_000)
+            let p = Project(name: "Round trip", createdAt: now, updatedAt: now, kind: .audio, sourceName: "x.wav", duration: 3, segments: [Segment(id: "s1", start: 0, end: 3, text: "سلام\u{200C}دنیا", words: [], paraBreakBefore: false)])
+            let text = try ProjectArchiveCodec.encode(p)
+            let restored = ProjectArchiveCodec.restoredCopy(from: try ProjectArchiveCodec.decode(text))
+            try store.save(restored)
+            let loaded = try store.load(restored.id)
+            jsonPrint(["ok": loaded == restored, "schema": ProjectArchiveCodec.schema, "count": store.count()])
+        default:
+            fputs("backup: unknown action \(action)\n", stderr); exit(2)
+        }
+    }
+
+    static func reloadDiff(_ r: Project?, _ b: Project) -> [String] {
+        guard let r = r else { return ["nil"] }
+        var d: [String] = []
+        if r.id != b.id { d.append("id") }
+        if r.createdAt != b.createdAt { d.append("createdAt") }
+        if r.updatedAt != b.updatedAt { d.append("updatedAt") }
+        if r.segments != b.segments { d.append("segments") }
+        if r.cues != b.cues { d.append("cues") }
+        if r.cueSettings != b.cueSettings { d.append("cueSettings") }
+        if r.language != b.language { d.append("language") }
+        if r.mediaPath != b.mediaPath { d.append("mediaPath") }
+        if r.offset != b.offset { d.append("offset") }
+        if r.duration != b.duration { d.append("duration") }
+        if r.snippet != b.snippet { d.append("snippet") }
+        if r.kind != b.kind { d.append("kind") }
+        if r.status != b.status { d.append("status") }
+        if r.quality != b.quality { d.append("quality") }
+        if r.refined != b.refined { d.append("refined") }
+        if r.name != b.name { d.append("name") }
+        return d
+    }
+
+    // MARK: devices (audio input enumeration)
+
+    static func runDevices() throws {
+        let list = AudioInputDevices.list()
+        let defaultName = AudioInputDevices.defaultInputName()
+        let defaultUID = list.first(where: { $0.isDefault })?.uid ?? ""
+        jsonPrint([
+            "count": list.count,
+            "defaultName": defaultName ?? "",
+            "defaultUID": defaultUID,
+            "resolvedDefaultID": Int(AudioInputDevices.deviceID(forUID: defaultUID) ?? 0),
+            "devices": list.map { ["uid": $0.uid, "name": $0.name, "deviceID": Int($0.deviceID), "isDefault": $0.isDefault] as [String: Any] }
+        ])
     }
 
     // MARK: export

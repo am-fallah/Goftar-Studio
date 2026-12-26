@@ -19,41 +19,55 @@ struct StudioView: View {
         nonmutating set { _hoveredSegment.wrappedValue = newValue }
     }
 
+    private var inspectorPopover: Bool {
+        get { app.inspectorPopoverVisible }
+        nonmutating set { app.inspectorPopoverVisible = newValue }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            if let project = app.selectedProject {
-                HStack(spacing: 0) {
-                    Group {
-                        if app.studioTab == .transcript { transcriptPane(project) } else { subtitlesPane(project) }
+        GeometryReader { geo in
+            let wide = geo.size.width >= 900
+            VStack(spacing: 0) {
+                topBar(narrow: !wide)
+                if let project = app.selectedProject {
+                    HStack(spacing: 0) {
+                        Group {
+                            if app.studioTab == .transcript { transcriptPane(project) } else { subtitlesPane(project) }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if wide && !app.focusMode && app.inspectorVisible {
+                            InspectorView(project: project)
+                                .frame(width: 300)
+                                .transition(.move(edge: .trailing))
+                        }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    if !app.focusMode {
-                        InspectorView(project: project)
-                            .frame(width: 300)
-                    }
+                } else {
+                    EmptyStateView(
+                        icon: "waveform", title: app.t("studio.untitled"),
+                        bodyText: app.t("studio.emptyBody"),
+                        actionTitle: app.t("library.newRecording"),
+                        action: { app.go(.live); app.beginNewLiveRecording() }
+                    )
                 }
-            } else {
-                EmptyStateView(
-                    icon: "waveform", title: app.t("studio.untitled"),
-                    bodyText: app.t("studio.emptyBody"),
-                    actionTitle: app.t("library.newRecording"),
-                    action: { app.go(.live); app.beginNewLiveRecording() }
-                )
             }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
         .background(theme.content)
         .onChange(of: app.selectedProjectID) { _, _ in
             heights = [:]
             app.selectedSegmentID = nil
+            app.selectedSegmentIDs = []
+            app.inspectorVisible = true
+            inspectorPopover = false
             app.findOpen = false
         }
     }
 
     // MARK: Top bar
 
-    private var topBar: some View {
-        HStack(spacing: 10) {
+    private func topBar(narrow: Bool) -> some View {
+        let _ = app.undoRevision
+        return HStack(spacing: 8) {
             if !app.focusMode {
                 Button { app.flushSave(); app.go(.library) } label: { CarbonIcon(name: "chevron.backward", size: 13) }
                     .buttonStyle(CarbonIconButtonStyle())
@@ -64,38 +78,98 @@ struct StudioView: View {
                     .help(app.t("studio.exitFocus"))
             }
             if let p = app.selectedProject {
-                Text(p.name).font(app.font(14.5, .semibold)).foregroundStyle(theme.text).lineLimit(1)
+                Text(p.name).font(app.font(14.5, .semibold)).foregroundStyle(theme.text).lineLimit(1).truncationMode(.middle)
             } else {
-                Text(app.t("studio.transcript")).font(app.font(14.5, .semibold)).foregroundStyle(theme.text)
+                Text(app.t("studio.transcript")).font(app.font(14.5, .semibold)).foregroundStyle(theme.text).lineLimit(1)
             }
-            Spacer(minLength: 12)
-            if app.selectedProject != nil {
-                CarbonSegmented(options: [(StudioTab.transcript, app.t("studio.transcript")), (StudioTab.subtitles, app.t("studio.subtitles"))], selection: _app.projectedValue.studioTab)
+            Spacer(minLength: 8)
+            if let p = app.selectedProject {
+                undoRedoButtons
+                if !narrow {
+                    CarbonSegmented(options: [(StudioTab.transcript, app.t("studio.transcript")), (StudioTab.subtitles, app.t("studio.subtitles"))], selection: _app.projectedValue.studioTab)
+                        .fixedSize()
+                } else {
+                    tabMenu
+                }
                 Button { app.openFind() } label: { CarbonIcon(name: "magnifyingglass", size: 13.5) }
                     .buttonStyle(CarbonIconButtonStyle())
                     .help(app.t("studio.find"))
-                Button { withAnimation(.easeInOut(duration: 0.16)) { app.focusMode.toggle() } } label: { CarbonIcon(name: app.focusMode ? "rectangle.compress.vertical" : "eye", size: 14) }
-                    .buttonStyle(CarbonIconButtonStyle())
+                if !app.focusMode {
+                    Button {
+                        if narrow { inspectorPopover.toggle() } else { app.inspectorVisible.toggle() }
+                    } label: { CarbonIcon(name: "sidebar.right", size: 14) }
+                    .buttonStyle(CarbonIconButtonStyle(prominent: narrow ? inspectorPopover : app.inspectorVisible))
+                    .help(app.tOr("studio.inspector", "Inspector", "بازرس"))
+                    .accessibilityLabel(app.tOr("studio.inspector", "Inspector", "بازرس"))
+                    .popover(isPresented: Binding(get: { narrow && inspectorPopover }, set: { inspectorPopover = $0 }), arrowEdge: .bottom) {
+                        InspectorView(project: p)
+                            .frame(width: 300, height: 540)
+                            .environment(\.theme, theme)
+                            .environment(\.layoutDirection, app.isRTL ? .rightToLeft : .leftToRight)
+                    }
+                }
+                Button { if app.reduceMotion { app.focusMode.toggle() } else { withAnimation(.easeInOut(duration: 0.16)) { app.focusMode.toggle() } } } label: { CarbonIcon(name: app.focusMode ? "rectangle.compress.vertical" : "eye", size: 14) }
+                    .buttonStyle(CarbonIconButtonStyle(prominent: app.focusMode))
                     .help(app.focusMode ? app.t("studio.exitFocus") : app.t("studio.focus"))
+                TranscriptCopyMenuButton()
                 Menu {
                     ForEach(ExportFormat.allCases, id: \.self) { f in
                         Button { app.exportSelected(format: f) } label: { Text("\(app.t("common.export")) \(app.t(f.titleKey))") }
                     }
                     Divider()
                     Button(app.t("studio.exportTitle") + "…") { app.exportSheet = true }
-                    Button(app.t("studio.exportCopy")) { app.copySelectedExport() }
+                    Button(app.tOr("library.backupExport", "Export backup…", "خروجی پشتیبان…")) { app.exportBackupPanel() }
                 } label: {
-                    HStack(spacing: 6) { CarbonIcon(name: "square.and.arrow.up", size: 12, weight: .semibold); Text(app.t("common.export")).font(app.font(13, .semibold)) }
+                    HStack(spacing: 6) {
+                        CarbonIcon(name: "square.and.arrow.up", size: 12, weight: .semibold)
+                        if !narrow || app.focusMode { Text(app.t("common.export")).font(app.font(13, .semibold)).lineLimit(1) }
+                    }
                 }
                 .menuStyle(.button)
                 .buttonStyle(CarbonButtonStyle(variant: .primary, compact: true))
                 .fixedSize()
+                .help(app.t("studio.exportTitle"))
+                .accessibilityLabel(app.t("studio.exportTitle"))
             }
         }
         .padding(.horizontal, 16)
         .frame(height: 46)
         .background(theme.sidebar.opacity(0.55))
         .overlay(alignment: .bottom) { Hairline() }
+    }
+
+    private var tabMenu: some View {
+        Menu {
+            Button { app.studioTab = .transcript } label: { Text(app.t("studio.transcript") + (app.studioTab == .transcript ? " ✓" : "")) }
+            Button { app.studioTab = .subtitles } label: { Text(app.t("studio.subtitles") + (app.studioTab == .subtitles ? " ✓" : "")) }
+        } label: {
+            HStack(spacing: 5) {
+                CarbonIcon(name: app.studioTab == .transcript ? "doc.text" : "captions.bubble", size: 12)
+                Text(app.t(app.studioTab == .transcript ? "studio.transcript" : "studio.subtitles")).font(app.font(12.5, .medium)).lineLimit(1)
+                CarbonIcon(name: "chevron.down", size: 8.5).foregroundStyle(theme.text3)
+            }
+            .padding(.horizontal, 9).frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 7).fill(theme.raised))
+            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(theme.hairline, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help(app.tOr("studio.switchTab", "Switch section", "تغییر بخش"))
+    }
+
+    private var undoRedoButtons: some View {
+        HStack(spacing: 2) {
+            Button { app.undoTranscript() } label: { CarbonIcon(name: "arrow.uturn.backward", size: 13) }
+                .buttonStyle(CarbonIconButtonStyle())
+                .disabled(!app.canUndoTranscript)
+                .help(app.tOr("studio.undo", "Undo", "واگرد"))
+                .accessibilityLabel(app.tOr("studio.undo", "Undo", "واگرد"))
+            Button { app.redoTranscript() } label: { CarbonIcon(name: "arrow.uturn.forward", size: 13) }
+                .buttonStyle(CarbonIconButtonStyle())
+                .disabled(!app.canRedoTranscript)
+                .help(app.tOr("studio.redo", "Redo", "ازنو"))
+                .accessibilityLabel(app.tOr("studio.redo", "Redo", "ازنو"))
+        }
     }
 
     // MARK: Transcript
@@ -119,7 +193,7 @@ struct StudioView: View {
                             ForEach(Array(p.segments.enumerated()), id: \.element.id) { idx, seg in
                                 SegmentRow(
                                     projectID: p.id, seg: seg, index: idx, columnWidth: column,
-                                    isSelected: app.selectedSegmentID == seg.id,
+                                    isSelected: app.isSegmentSelected(seg.id),
                                     isHovered: hoveredSegment == seg.id,
                                     fontSize: CGFloat(app.settings.editorFontSize),
                                     showTimestamps: app.settings.showTimestamps,
@@ -133,12 +207,14 @@ struct StudioView: View {
                                         set: { new in if !originalView(p) { app.updateSegment(seg.id, text: new) } }
                                     ),
                                     height: heightBinding(seg.id),
-                                    onSelect: { app.selectedSegmentID = seg.id },
+                                    onSelect: {
+                                        let mods = NSEvent.modifierFlags
+                                        app.selectSegment(seg.id, toggle: mods.contains(.command) || mods.contains(.shift))
+                                    },
                                     onHover: { hovering in hoveredSegment = hovering ? seg.id : (hoveredSegment == seg.id ? nil : hoveredSegment) },
                                     onSplit: { app.splitSegment(seg.id) },
                                     onMerge: { app.mergeWithNext(seg.id) },
-                                    onRestore: { app.revertSegment(seg.id) },
-                                    onCopy: { copyText(originalView(p) ? seg.originalText : seg.text) }
+                                    onRestore: { app.revertSegment(seg.id) }
                                 )
                             }
                         }
@@ -154,12 +230,6 @@ struct StudioView: View {
 
     private func heightBinding(_ id: String) -> Binding<CGFloat> {
         Binding(get: { heights[id] ?? 36 }, set: { heights[id] = $0 })
-    }
-
-    private func copyText(_ s: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(s, forType: .string)
-        app.showToast(app.t("common.copied"))
     }
 
     private func findBar(_ p: Project) -> some View {
@@ -218,36 +288,45 @@ struct StudioView: View {
             .frame(maxWidth: 620)
             .accessibilityLabel(app.t("common.name"))
 
-            HStack(spacing: 6) {
-                if !p.sourceName.isEmpty {
-                    Text(p.sourceName).lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6) {
+                    if !p.sourceName.isEmpty {
+                        Text(p.sourceName).lineLimit(1).truncationMode(.middle)
+                        Text("·").foregroundStyle(theme.text3)
+                    }
+                    Text(app.languageLabel(p.language, modelId: p.modelId)).lineLimit(1)
                     Text("·").foregroundStyle(theme.text3)
+                    Text(app.qualityName(p.quality)).lineLimit(1)
+                    Text("·").foregroundStyle(theme.text3)
+                    Text("\(app.num(p.wordCount)) \(app.t("studio.words"))").lineLimit(1)
+                    if app.editedSegmentCount(p) > 0 {
+                        Text("·").foregroundStyle(theme.text3)
+                        Text("\(app.t("studio.editedTag")): \(app.num(app.editedSegmentCount(p)))").lineLimit(1)
+                    }
                 }
-                Text(app.languageLabel(p.language, modelId: p.modelId))
-                Text("·").foregroundStyle(theme.text3)
-                Text(app.qualityName(p.quality))
-                Text("·").foregroundStyle(theme.text3)
-                Text("\(app.num(p.wordCount)) \(app.t("studio.words"))")
-                if app.editedSegmentCount(p) > 0 {
+                HStack(spacing: 6) {
+                    Text(app.languageLabel(p.language, modelId: p.modelId)).lineLimit(1)
                     Text("·").foregroundStyle(theme.text3)
-                    Text("\(app.t("studio.editedTag")): \(app.num(app.editedSegmentCount(p)))")
+                    Text("\(app.num(p.wordCount)) \(app.t("studio.words"))").lineLimit(1)
+                    if app.editedSegmentCount(p) > 0 {
+                        Text("·").foregroundStyle(theme.text3)
+                        Text("\(app.t("studio.editedTag")): \(app.num(app.editedSegmentCount(p)))").lineLimit(1)
+                    }
                 }
             }
             .font(app.font(12))
             .foregroundStyle(theme.text2)
-            .lineLimit(1)
 
-            // Waveform strip: real duration with decorative waveform + view toggle
-            HStack(spacing: 10) {
-                if p.duration > 0 {
-                    Text(formatClock(0, hours: p.duration >= 3600)).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(theme.text3)
-                    WaveformView(seed: abs(p.id.hashValue % 97) + 3, bars: 96, progress: 0.0)
-                        .frame(height: 26)
-                    Text(formatClock(p.duration, hours: p.duration >= 3600)).font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(theme.text)
-                } else {
-                    Spacer()
+            // Decorative transcript waveform with real duration + edited/original view toggle.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    waveformStrip(p)
+                    viewToggle
                 }
-                CarbonSegmented(options: [(TranscriptViewMode.edited, app.t("studio.editedView")), (TranscriptViewMode.original, app.t("studio.originalView"))], selection: _app.projectedValue.transcriptView)
+                VStack(spacing: 8) {
+                    waveformStrip(p)
+                    viewToggle
+                }
             }
             .frame(maxWidth: 820)
             .padding(.top, 8)
@@ -255,6 +334,24 @@ struct StudioView: View {
         .frame(maxWidth: .infinity)
         .padding(.top, 18)
         .padding(.bottom, 16)
+    }
+
+    @ViewBuilder private func waveformStrip(_ p: Project) -> some View {
+        if p.duration > 0 {
+            HStack(spacing: 10) {
+                Text(formatClock(0, hours: p.duration >= 3600)).font(.system(size: 11.5).monospacedDigit()).foregroundStyle(theme.text3)
+                WaveformView(seed: abs(p.id.hashValue % 97) + 3, bars: 96, progress: 0.0)
+                    .frame(height: 26)
+                Text(formatClock(p.duration, hours: p.duration >= 3600)).font(.system(size: 11.5, weight: .medium).monospacedDigit()).foregroundStyle(theme.text)
+            }
+        } else {
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var viewToggle: some View {
+        CarbonSegmented(options: [(TranscriptViewMode.edited, app.t("studio.editedView")), (TranscriptViewMode.original, app.t("studio.originalView"))], selection: _app.projectedValue.transcriptView)
+            .fixedSize()
     }
 
     // MARK: Subtitles
@@ -331,9 +428,8 @@ private struct SegmentRow: View {
     let onSplit: () -> Void
     let onMerge: () -> Void
     let onRestore: () -> Void
-    let onCopy: () -> Void
 
-    init(projectID: String, seg: Segment, index: Int, columnWidth: CGFloat, isSelected: Bool, isHovered: Bool, fontSize: CGFloat, showTimestamps: Bool, markEdits: Bool, originalView: Bool, text: SwiftUI.Binding<String>, height: SwiftUI.Binding<CGFloat>, onSelect: @escaping () -> Void, onHover: @escaping (Bool) -> Void, onSplit: @escaping () -> Void, onMerge: @escaping () -> Void, onRestore: @escaping () -> Void, onCopy: @escaping () -> Void) {
+    init(projectID: String, seg: Segment, index: Int, columnWidth: CGFloat, isSelected: Bool, isHovered: Bool, fontSize: CGFloat, showTimestamps: Bool, markEdits: Bool, originalView: Bool, text: SwiftUI.Binding<String>, height: SwiftUI.Binding<CGFloat>, onSelect: @escaping () -> Void, onHover: @escaping (Bool) -> Void, onSplit: @escaping () -> Void, onMerge: @escaping () -> Void, onRestore: @escaping () -> Void) {
         self.projectID = projectID
         self.seg = seg
         self.index = index
@@ -351,7 +447,6 @@ private struct SegmentRow: View {
         self.onSplit = onSplit
         self.onMerge = onMerge
         self.onRestore = onRestore
-        self.onCopy = onCopy
     }
 
     var body: some View {
@@ -381,8 +476,7 @@ private struct SegmentRow: View {
                                 .buttonStyle(CarbonIconButtonStyle(size: 24)).help(app.t("studio.split"))
                             Button { onMerge() } label: { CarbonIcon(name: "arrow.triangle.merge", size: 11.5) }
                                 .buttonStyle(CarbonIconButtonStyle(size: 24)).help(app.t("studio.merge"))
-                            Button { onCopy() } label: { CarbonIcon(name: "doc.on.doc", size: 11.5) }
-                                .buttonStyle(CarbonIconButtonStyle(size: 24)).help(app.t("common.copy"))
+                            ParagraphCopyIconButton(segmentID: seg.id, originalView: originalView)
                         }
                     }
                     .frame(height: 22)
@@ -438,13 +532,14 @@ private struct SegmentRow: View {
         .contentShape(Rectangle())
         .onTapGesture { onSelect() }
         .onHover(perform: onHover)
+        .accessibilityAction(named: Text(app.tOr("studio.select", "Select paragraph", "انتخاب پاراگراف"))) { onSelect() }
+        .accessibilityAction(named: Text(app.tOr("copy.paragraph", "Copy paragraph", "رونوشت پاراگراف"))) { _ = app.copySegment(seg.id, kind: .cleanText, original: originalView) }
         .contextMenu {
+            ParagraphCopyMenuItems(segmentID: seg.id, originalView: originalView)
+            Divider()
             Button(app.t("studio.split")) { onSplit() }
             Button(app.t("studio.merge")) { onMerge() }
             if seg.edited { Button(app.t("studio.restore")) { onRestore() } }
-            Divider()
-            Button(app.t("common.copy")) { onCopy() }
-            Button(app.tOr("studio.copyOriginal", "Copy original text", "رونوشت متن اصلی")) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(seg.originalText, forType: .string) }
         }
     }
 }
@@ -648,11 +743,8 @@ struct InspectorView: View {
                 HStack(spacing: 6) {
                     CarbonIcon(name: "person", size: 12).foregroundStyle(theme.text3)
                     TextField(app.t("studio.speaker"), text: Binding(
-                        get: { selectedSegment?.speaker ?? "" },
-                        set: { v in app.updateSelectedProject { p in
-                            guard let i = p.segments.firstIndex(where: { $0.id == seg.id }) else { return }
-                            p.segments[i].speaker = v.trimmingCharacters(in: .whitespaces).isEmpty ? nil : v
-                        } }
+                        get: { app.selectedProject?.segments.first(where: { $0.id == seg.id })?.speaker ?? "" },
+                        set: { v in app.setSpeaker(seg.id, speaker: v) }
                     ))
                     .textFieldStyle(.plain).font(app.font(13))
                 }
@@ -683,13 +775,13 @@ struct InspectorView: View {
             sectionTitle(app.tOr("studio.cueSettings", "Cue settings", "تنظیمات زیرنویس"))
             CarbonCard(padding: 0) {
                 VStack(spacing: 0) {
-                    StepperRow(label: app.t("settings.maxChars"), value: Double(project.cueSettings.maxChars), range: 16...80, step: 2) { v in app.updateSelectedProject { $0.cueSettings.maxChars = Int(v) } }
+                    StepperRow(label: app.t("settings.maxChars"), value: Double(project.cueSettings.maxChars), range: 16...80, step: 2) { v in app.updateSelectedProject(undoKey: "cueMaxChars", actionName: app.tOr("studio.cueSettings", "Cue settings", "تنظیمات زیرنویس")) { $0.cueSettings.maxChars = Int(v) } }
                     RowDivider()
-                    StepperRow(label: app.t("settings.maxDur"), value: project.cueSettings.maxDuration, range: 2...12, step: 0.5, format: "%.1f") { v in app.updateSelectedProject { $0.cueSettings.maxDuration = v } }
+                    StepperRow(label: app.t("settings.maxDur"), value: project.cueSettings.maxDuration, range: 2...12, step: 0.5, format: "%.1f") { v in app.updateSelectedProject(undoKey: "cueMaxDur", actionName: app.tOr("studio.cueSettings", "Cue settings", "تنظیمات زیرنویس")) { $0.cueSettings.maxDuration = v } }
                     RowDivider()
-                    StepperRow(label: app.t("settings.pauseBreak"), value: project.cueSettings.hold, range: 0...1.5, step: 0.05, format: "%.2f") { v in app.updateSelectedProject { $0.cueSettings.hold = v } }
+                    StepperRow(label: app.t("settings.pauseBreak"), value: project.cueSettings.hold, range: 0...1.5, step: 0.05, format: "%.2f") { v in app.updateSelectedProject(undoKey: "cueHold", actionName: app.tOr("studio.cueSettings", "Cue settings", "تنظیمات زیرنویس")) { $0.cueSettings.hold = v } }
                     RowDivider()
-                    StepperRow(label: app.t("studio.offset"), value: project.offset, range: -60...60, step: 0.1, format: "%.1f") { v in app.updateSelectedProject { $0.offset = v } }
+                    StepperRow(label: app.t("studio.offset"), value: project.offset, range: -60...60, step: 0.1, format: "%.1f") { v in app.updateSelectedProject(undoKey: "offset", actionName: app.tOr("studio.offset", "Subtitle offset", "جابه‌جایی زیرنویس")) { $0.offset = v } }
                 }
             }
             Text(app.tOr("studio.cueSettingsNote", "Applies to automatic cues. Edited cues are kept until you reset to automatic.", "روی زیرنویس‌های خودکار اعمال می‌شود. زیرنویس‌های ویرایش‌شده تا بازنشانی خودکار باقی می‌مانند."))
@@ -727,11 +819,12 @@ struct InspectorView: View {
             sectionTitle(app.t("common.export"))
             Button { app.exportSheet = true } label: { HStack(spacing: 7) { CarbonIcon(name: "square.and.arrow.up", size: 12); Text(app.t("studio.exportTitle") + "…").font(app.font(13, .medium)); Spacer() } }
                 .buttonStyle(CarbonButtonStyle(variant: .secondary, fullWidth: true))
-            Button { app.copySelectedExport() } label: { HStack(spacing: 7) { CarbonIcon(name: "doc.on.doc", size: 12); Text(app.t("studio.exportCopy")).font(app.font(13, .medium)); Spacer() } }
+            InspectorCopyMenu()
+            Button { app.exportBackupPanel() } label: { HStack(spacing: 7) { CarbonIcon(name: "archivebox", size: 12); Text(app.tOr("library.backupExport", "Export backup…", "خروجی پشتیبان…")).font(app.font(13, .medium)); Spacer() } }
                 .buttonStyle(CarbonButtonStyle(variant: .secondary, fullWidth: true))
             Button { app.revealSelectedProject() } label: { HStack(spacing: 7) { CarbonIcon(name: "folder", size: 12); Text(app.t("library.reveal")).font(app.font(13, .medium)); Spacer() } }
                 .buttonStyle(CarbonButtonStyle(variant: .secondary, fullWidth: true))
-            Text(app.t("studio.exportNote")).font(app.font(11)).foregroundStyle(theme.text3).fixedSize(horizontal: false, vertical: true)
+            Text(app.tOr("studio.copyNote", "Plain text without timestamps is the default copy action. ⌘C still copies selected text.", "متن ساده بدون زمان پیش‌فرض رونوشت است. ⌘C همچنان متن انتخاب‌شده را رونوشت می‌کند.")).font(app.font(11)).foregroundStyle(theme.text3).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

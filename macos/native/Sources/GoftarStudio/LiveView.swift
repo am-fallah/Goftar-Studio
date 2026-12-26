@@ -1,4 +1,4 @@
-// Carbon · Live Recording: real microphone capture, streaming TinyASR events and take saving.
+// Carbon · Live Recording: real microphone capture, PCM-driven waveform, streaming TinyASR events and take saving.
 import SwiftUI
 import AppKit
 import AVFoundation
@@ -9,46 +9,27 @@ struct LiveView: View {
     private var app: AppState { _app.wrappedValue }
     private var _theme = SwiftUI.Environment(\.theme)
     private var theme: Theme { _theme.wrappedValue }
-    private var _levels = SwiftUI.State<[Float]>(initialValue: Array(repeating: 0, count: 90))
-    private var levels: [Float] {
-        get { _levels.wrappedValue }
-        nonmutating set { _levels.wrappedValue = newValue }
-    }
     private var _autoScroll = SwiftUI.State<Bool>(initialValue: true)
     private var autoScroll: Bool {
         get { _autoScroll.wrappedValue }
         nonmutating set { _autoScroll.wrappedValue = newValue }
     }
-    private var _levelTimer = SwiftUI.State<Timer?>(initialValue: nil)
-    private var levelTimer: Timer? {
-        get { _levelTimer.wrappedValue }
-        nonmutating set { _levelTimer.wrappedValue = newValue }
-    }
-    private var _waveformTick = SwiftUI.State<Bool>(initialValue: false)
-    private var waveformTick: Bool {
-        get { _waveformTick.wrappedValue }
-        nonmutating set { _waveformTick.wrappedValue = newValue }
-    }
 
     private var status: LiveStatus { app.liveStatus }
-    private var active: Bool { status.isActive }
-
-    private var inputName: String {
-        if let d = AVCaptureDevice.default(for: .audio) { return d.localizedName }
-        return app.t("live.inputDefault")
+    private var active: Bool { status.isActive || status == .starting }
+    /// Align live paragraphs by the script of the recognised text, independent of interface language.
+    private var contentIsRTL: Bool {
+        let probe = (app.liveCommitted.suffix(6) + app.livePartial).map { $0.text }.joined(separator: " ")
+        return containsRightToLeftCharacters(probe)
     }
 
-    private var qualityBinding: Binding<QualityMode> {
-        Binding(get: { app.liveQuality }, set: { app.liveQuality = $0 })
-    }
     private var languageBinding: Binding<String> {
         Binding(get: { app.liveLanguageOption }, set: { app.liveLanguageOption = $0 })
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenTopBar(title: app.t("live.title")) { EmptyView() }
-            subHeader
+            ScreenTopBar(title: app.t("live.title")) { topControls }
             ZStack {
                 switch status {
                 case .ready, .starting: idlePrompt
@@ -62,71 +43,90 @@ struct LiveView: View {
             transport
         }
         .background(theme.content)
-        .onAppear { startLevelTimer() }
-        .onDisappear { levelTimer?.invalidate(); levelTimer = nil }
+        .onAppear { app.refreshInputDevices() }
         .onChange(of: status) { _, new in
-            if new == .listening { startLevelTimer() }
-            if new == .ready { levels = Array(repeating: 0, count: 90); waveformTick = false; app.liveLevel = 0 }
+            if new == .ready || new == .denied || new == .error || new == .nosignal { app.refreshInputDevices() }
         }
     }
 
-    // MARK: Sub header
+    // MARK: Top bar controls
 
-    private var subHeader: some View {
-        HStack(spacing: 8) {
-            Text(app.liveStatus == .completed ? app.t("live.takeLabel") : app.t("live.new"))
-                .font(app.font(13, .semibold)).foregroundStyle(theme.text)
-            Spacer()
-            // Input device
-            HStack(spacing: 6) {
-                CarbonIcon(name: "mic", size: 12.5).foregroundStyle(theme.text2)
-                Text(inputName).font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(1)
-            }
-            .padding(.horizontal, 8).frame(height: 28)
-            .help(app.t("settings.inputDevice"))
-
-            // Spoken language
-            Menu {
-                ForEach(app.liveLanguageChoices(), id: \.id) { c in
-                    Button { app.liveLanguageOption = c.id } label: { Text("\(c.label) · \(c.sub)") }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    CarbonIcon(name: "globe", size: 12.5).foregroundStyle(theme.text2)
-                    Text(languageLabel).font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(1)
-                    CarbonIcon(name: "chevron.down", size: 9).foregroundStyle(theme.text3)
-                }
-                .padding(.horizontal, 8).frame(height: 28)
-                .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .disabled(active)
-            .help(app.t("settings.spokenLanguage"))
-
-            // Quality
-            Menu {
-                ForEach([QualityMode.fast, .balanced, .accurate], id: \.self) { q in
-                    Button { app.liveQuality = q } label: { Text(qualityTitle(q)) }
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    CarbonIcon(name: "bolt.fill", size: 12).foregroundStyle(theme.text2)
-                    Text(app.qualityName(app.liveQuality)).font(app.font(12.5)).foregroundStyle(theme.text2)
-                    CarbonIcon(name: "chevron.down", size: 9).foregroundStyle(theme.text3)
-                }
-                .padding(.horizontal, 8).frame(height: 28)
-                .contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .disabled(active)
-            .help(app.t("live.quality"))
-
+    private var topControls: some View {
+        HStack(spacing: 4) {
+            inputMenu
+            languageMenu
+            qualityMenu
             Button { app.settingsSection = .recording; app.go(.settings) } label: { CarbonIcon(name: "gearshape", size: 14) }
                 .buttonStyle(CarbonIconButtonStyle())
                 .help(app.t("live.recordingSettings"))
+                .accessibilityLabel(app.t("live.recordingSettings"))
         }
-        .padding(.horizontal, 20)
-        .frame(height: 44)
+    }
+
+    private var inputMenu: some View {
+        Menu {
+            ForEach(app.inputDevices) { d in
+                Button {
+                    app.selectInputDevice(d.uid)
+                } label: {
+                    Text((d.uid == app.settings.inputDeviceUID || (app.settings.inputDeviceUID == nil && d.isDefault)) ? "\(d.name) ✓" : d.name)
+                }
+            }
+            if app.settings.inputDeviceUID != nil {
+                Divider()
+                Button(app.t("live.inputDefault")) { app.selectInputDevice("") }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                CarbonIcon(name: "mic", size: 12.5).foregroundStyle(theme.text2)
+                Text(app.inputDeviceLabel).font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(1).truncationMode(.tail).frame(maxWidth: 150, alignment: .leading)
+                CarbonIcon(name: "chevron.down", size: 8.5).foregroundStyle(theme.text3)
+            }
+            .padding(.horizontal, 8).frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .disabled(active || app.inputDevices.isEmpty)
+        .help(app.t("settings.inputDevice"))
+        .accessibilityLabel("\(app.t("settings.inputDevice")): \(app.inputDeviceLabel)")
+    }
+
+    private var languageMenu: some View {
+        Menu {
+            ForEach(app.liveLanguageChoices(), id: \.id) { c in
+                Button { app.liveLanguageOption = c.id } label: { Text("\(c.label) · \(c.sub)") }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                CarbonIcon(name: "globe", size: 12.5).foregroundStyle(theme.text2)
+                Text(languageLabel).font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(1)
+                CarbonIcon(name: "chevron.down", size: 8.5).foregroundStyle(theme.text3)
+            }
+            .padding(.horizontal, 8).frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .disabled(active)
+        .help(app.t("settings.spokenLanguage"))
+    }
+
+    private var qualityMenu: some View {
+        Menu {
+            ForEach([QualityMode.fast, .balanced, .accurate], id: \.self) { q in
+                Button { app.liveQuality = q } label: { Text(app.qualityName(q)) }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                CarbonIcon(name: "bolt.fill", size: 11.5).foregroundStyle(theme.text2)
+                Text(app.qualityName(app.liveQuality)).font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(1)
+                CarbonIcon(name: "chevron.down", size: 8.5).foregroundStyle(theme.text3)
+            }
+            .padding(.horizontal, 8).frame(height: 28)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .disabled(active)
+        .help(app.t("live.quality"))
     }
 
     private var languageLabel: String {
@@ -136,7 +136,6 @@ struct LiveView: View {
         default: return app.t("live.auto")
         }
     }
-    private func qualityTitle(_ q: QualityMode) -> String { app.qualityName(q) }
 
     // MARK: Idle
 
@@ -144,25 +143,26 @@ struct LiveView: View {
         VStack(spacing: 0) {
             Spacer()
             ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(theme.accentSoft).frame(width: 60, height: 60)
-                CarbonIcon(name: "mic", size: 24, weight: .regular).foregroundStyle(theme.accentText)
+                Circle().fill(theme.accentSoft).frame(width: 58, height: 58)
+                CarbonIcon(name: "mic", size: 23, weight: .regular).foregroundStyle(theme.accentText)
             }
-            .padding(.bottom, 18)
-            Text(app.t("live.promptTitle")).font(app.font(18, .semibold)).foregroundStyle(theme.text).padding(.bottom, 8)
-            Text(app.t("live.promptBody")).font(app.font(13)).foregroundStyle(theme.text2).multilineTextAlignment(.center).frame(maxWidth: 400).padding(.bottom, 20)
-            HStack(spacing: 18) {
-                metaItem("globe", "فارسی · Persian v2")
-                metaItem("mic", inputName)
+            .padding(.bottom, 16)
+            Text(app.t("live.promptTitle")).font(app.font(18, .semibold)).foregroundStyle(theme.text).padding(.bottom, 7)
+            Text(app.t("live.promptBody")).font(app.font(13)).foregroundStyle(theme.text2).multilineTextAlignment(.center).frame(maxWidth: 400).padding(.bottom, 18)
+            HStack(spacing: 16) {
+                metaItem("globe", languageLabel)
+                metaItem("mic", app.inputDeviceLabel)
                 metaItem("checkmark.circle", app.t("models.offlineReady"))
             }
-            .padding(.bottom, 22)
+            .padding(.bottom, 20)
             Button {
                 app.beginNewLiveRecording()
             } label: {
                 HStack(spacing: 7) { CarbonIcon(name: "mic", size: 13); Text(app.t("live.start")).font(app.font(13, .semibold)) }
             }
             .buttonStyle(CarbonButtonStyle(variant: .primary))
-            .disabled(app.modelsProvisioning)
+            .disabled(app.modelsProvisioning || status == .starting)
+            .accessibilityLabel(app.t("live.start"))
             Spacer()
         }
         .padding(.horizontal, 24)
@@ -171,19 +171,20 @@ struct LiveView: View {
     private func metaItem(_ icon: String, _ text: String) -> some View {
         HStack(spacing: 6) {
             CarbonIcon(name: icon, size: 12).foregroundStyle(theme.text3)
-            Text(text).font(app.font(12)).foregroundStyle(theme.text2).lineLimit(1)
+            Text(text).font(app.font(12)).foregroundStyle(theme.text2).lineLimit(1).truncationMode(.tail)
         }
+        .frame(maxWidth: 180, alignment: .leading)
     }
 
     private func problemView(title: String, body: String, icon: String, actionTitle: String, action: @escaping () -> Void) -> some View {
         VStack(spacing: 0) {
             Spacer()
             ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(icon == "mic.slash" ? theme.redSoft : theme.amberSoft).frame(width: 60, height: 60)
-                CarbonIcon(name: icon, size: 24, weight: .regular).foregroundStyle(icon == "mic.slash" ? theme.red : theme.amber)
+                Circle().fill(icon == "mic.slash" ? theme.redSoft : theme.amberSoft).frame(width: 58, height: 58)
+                CarbonIcon(name: icon, size: 23, weight: .regular).foregroundStyle(icon == "mic.slash" ? theme.red : theme.amber)
             }
-            .padding(.bottom, 18)
-            Text(title).font(app.font(17, .semibold)).foregroundStyle(theme.text).padding(.bottom, 8)
+            .padding(.bottom, 16)
+            Text(title).font(app.font(17, .semibold)).foregroundStyle(theme.text).padding(.bottom, 7)
             Text(body).font(app.font(13)).foregroundStyle(theme.text2).multilineTextAlignment(.center).frame(maxWidth: 420).padding(.bottom, 18)
             Button(actionTitle, action: action).buttonStyle(CarbonButtonStyle(variant: .primary))
             Spacer()
@@ -216,8 +217,8 @@ struct LiveView: View {
                                 .font(app.font(21))
                                 .foregroundStyle(theme.text)
                                 .lineSpacing(9)
-                                .multilineTextAlignment(.leading)
-                                .frame(maxWidth: .infinity, alignment: app.isRTL ? .trailing : .leading)
+                                .multilineTextAlignment(contentIsRTL ? .trailing : .leading)
+                                .frame(maxWidth: .infinity, alignment: contentIsRTL ? .trailing : .leading)
                                 .textSelection(.enabled)
                                 .environment(\.layoutDirection, .leftToRight)
                         }
@@ -226,7 +227,8 @@ struct LiveView: View {
                                 .font(app.font(21))
                                 .foregroundStyle(theme.text3)
                                 .lineSpacing(9)
-                                .frame(maxWidth: .infinity, alignment: app.isRTL ? .trailing : .leading)
+                                .multilineTextAlignment(contentIsRTL ? .trailing : .leading)
+                                .frame(maxWidth: .infinity, alignment: contentIsRTL ? .trailing : .leading)
                                 .environment(\.layoutDirection, .leftToRight)
                         }
                         Color.clear.frame(height: 1).id("live-bottom")
@@ -237,7 +239,9 @@ struct LiveView: View {
                     .frame(maxWidth: .infinity)
                 }
                 .onChange(of: app.liveCommitted.count) { _, _ in
-                    if autoScroll { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("live-bottom", anchor: .bottom) } }
+                    guard autoScroll else { return }
+                    if app.reduceMotion { proxy.scrollTo("live-bottom", anchor: .bottom) }
+                    else { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("live-bottom", anchor: .bottom) } }
                 }
                 .onChange(of: app.livePartial.first?.text) { _, _ in
                     if autoScroll { proxy.scrollTo("live-bottom", anchor: .bottom) }
@@ -245,20 +249,29 @@ struct LiveView: View {
             }
             .overlay(alignment: .top) {
                 if status == .paused {
-                    Text(app.t("live.pausedNote")).font(app.font(12)).foregroundStyle(theme.text2)
-                        .padding(.horizontal, 12).padding(.vertical, 6)
-                        .background(Capsule().fill(theme.amberSoft)).padding(.top, 8)
+                    HStack(spacing: 6) {
+                        CarbonIcon(name: "pause.fill", size: 10).foregroundStyle(theme.amber)
+                        Text(app.t("live.pausedNote")).font(app.font(12)).foregroundStyle(theme.text2)
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 6)
+                    .background(Capsule().fill(theme.amberSoft)).padding(.top, 8)
+                    .accessibilityElement(children: .combine)
                 }
             }
         }
     }
 
-    private var completedBanner: some View {
-        HStack(spacing: 10) {
+    private func bannerStatus() -> some View {
+        HStack(spacing: 8) {
             StatusDot(color: theme.green)
             Text(app.t("live.completed")).font(app.font(13, .medium)).foregroundStyle(theme.text)
-            Text(app.liveSavedProjectID == nil ? app.t("live.unsaved") : app.t("live.savedAt")).font(app.font(12)).foregroundStyle(theme.text2)
-            Spacer()
+            Text(app.liveError ?? (app.liveSavedProjectID == nil ? app.t("live.unsaved") : app.t("live.savedAt")))
+                .font(app.font(12)).foregroundStyle(theme.text2).lineLimit(1).truncationMode(.tail)
+        }
+    }
+
+    private func bannerButtons() -> some View {
+        HStack(spacing: 6) {
             if app.liveSavedProjectID == nil {
                 Button(app.t("live.discard")) { app.discardLiveTake() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
                 Button(app.t("live.save")) { _ = app.saveLiveTake() }.buttonStyle(CarbonButtonStyle(variant: .primary, compact: true))
@@ -266,23 +279,38 @@ struct LiveView: View {
             Button(app.t("live.openStudio")) { app.openLiveInStudio() }.buttonStyle(CarbonButtonStyle(variant: app.liveSavedProjectID == nil ? .secondary : .primary, compact: true))
             Button(app.t("live.new")) { app.resetLiveState() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
         }
-        .padding(.horizontal, 20).frame(height: 44)
-        .background(theme.greenSoft.opacity(0.6))
-        .overlay(alignment: .bottom) { Hairline() }
+    }
+
+    private var completedBanner: some View {
+        VStack(spacing: 0) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    bannerStatus()
+                    Spacer(minLength: 12)
+                    bannerButtons()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    bannerStatus()
+                    bannerButtons()
+                }
+            }
+            .padding(.horizontal, 20).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Hairline()
+        }
+        .background(theme.greenSoft.opacity(0.55))
     }
 
     // MARK: Transport
 
-    private var shownLevels: [Float] { active || status == .completed ? levels : [] }
-
     private var transport: some View {
         VStack(spacing: 0) {
             Hairline()
-            WaveformView(seed: 11, bars: 90, progress: nil, live: status == .listening ? shownLevels : nil)
-                .frame(height: 34)
+            LiveWaveformView(bars: app.liveWaveform, status: status)
+                .frame(height: 42)
                 .padding(.horizontal, 24)
-                .padding(.vertical, 12)
-                .opacity(status == .ready ? 0.55 : 1)
+                .padding(.vertical, 10)
+                .accessibilityLabel(waveformAccessibility)
             Hairline()
             HStack(spacing: 12) {
                 // Status
@@ -292,24 +320,29 @@ struct LiveView: View {
                     Text(formatClock(app.liveElapsed)).font(.system(size: 13, weight: .medium).monospacedDigit()).foregroundStyle(theme.text)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .combine)
 
-                // Big button + secondary control
+                // Circular mic / stop control + secondary pause/resume
                 HStack(spacing: 10) {
-                    if status == .listening {
-                        Button { app.pauseLive() } label: { CarbonIcon(name: "pause.fill", size: 13) }
-                            .buttonStyle(CarbonIconButtonStyle(size: 34))
-                            .help(app.t("live.pause"))
-                    } else if status == .paused {
-                        Button { app.resumeLive() } label: { CarbonIcon(name: "play.fill", size: 13) }
-                            .buttonStyle(CarbonIconButtonStyle(size: 34))
-                            .help(app.t("live.resume"))
+                    if status == .listening || status == .paused {
+                        Button { status == .listening ? app.pauseLive() : app.resumeLive() } label: {
+                            CarbonIcon(name: status == .listening ? "pause.fill" : "play.fill", size: 12.5)
+                        }
+                        .buttonStyle(CarbonIconButtonStyle(size: 34))
+                        .help(status == .listening ? app.t("live.pause") : app.t("live.resume"))
+                        .accessibilityLabel(status == .listening ? app.t("live.pause") : app.t("live.resume"))
                     }
                     Button { primaryTransport() } label: {
                         ZStack {
-                            Circle().fill(bigButtonColor).frame(width: 54, height: 54)
-                                .shadow(color: bigButtonColor.opacity(0.35), radius: 10, y: 4)
-                            CarbonIcon(name: bigButtonIcon, size: 20, weight: .semibold).foregroundStyle(.white)
+                            Circle().fill(bigButtonFill).frame(width: 52, height: 52)
+                            Circle().strokeBorder(bigButtonStroke, lineWidth: 1).frame(width: 52, height: 52)
+                            if status == .processing || status == .starting {
+                                ProgressView().controlSize(.small).scaleEffect(0.72)
+                            } else {
+                                CarbonIcon(name: bigButtonIcon, size: 19, weight: .semibold).foregroundStyle(bigButtonForeground)
+                            }
                         }
+                        .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .disabled(status == .processing || status == .starting)
@@ -318,26 +351,37 @@ struct LiveView: View {
                 }
                 .frame(maxWidth: .infinity)
 
-                // Right controls
-                HStack(spacing: 14) {
-                    HStack(spacing: 7) {
-                        Text(app.t("live.autoScroll")).font(app.font(12.5)).foregroundStyle(theme.text2)
+                // Word count and auto-scroll
+                HStack(spacing: 12) {
+                    HStack(spacing: 6) {
+                        Text(app.t("live.autoScroll")).font(app.font(12)).foregroundStyle(theme.text2).lineLimit(1)
                         Toggle("", isOn: _autoScroll.projectedValue).toggleStyle(CarbonToggleStyle()).controlSize(.mini).scaleEffect(0.82).frame(width: 32)
+                            .accessibilityLabel(app.t("live.autoScroll"))
                     }
                     Text("\(app.num(app.liveCommitted.filter { !$0.isBreakToken }.count)) \(app.t("live.wordsLive"))")
-                        .font(app.font(12.5)).foregroundStyle(theme.text2).monospacedDigit().lineLimit(1)
+                        .font(app.font(12)).foregroundStyle(theme.text2).monospacedDigit().lineLimit(1)
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.horizontal, 20)
-            .frame(height: 64)
+            .frame(height: 68)
         }
         .background(theme.sidebar.opacity(0.45))
     }
 
+    private var waveformAccessibility: String {
+        switch status {
+        case .listening: return app.tOr("live.waveform.listening", "Live waveform from the microphone", "نمودار زندهٔ ورودی میکروفون")
+        case .paused: return app.tOr("live.waveform.paused", "Waveform paused", "نمودار متوقف شده")
+        case .processing: return app.tOr("live.waveform.processing", "Recognition in progress", "در حال پردازش")
+        case .completed: return app.tOr("live.waveform.completed", "Recording finished", "ضبط پایان یافت")
+        default: return app.tOr("live.waveform.idle", "Ready to record", "آماده برای ضبط")
+        }
+    }
+
     private var statusColor: Color {
         switch status {
-        case .listening: return theme.accent
+        case .listening: return theme.record
         case .paused: return theme.amber
         case .processing, .starting: return theme.accent
         case .completed: return theme.green
@@ -359,16 +403,22 @@ struct LiveView: View {
         }
     }
 
-    private var bigButtonColor: Color {
+    private var bigButtonFill: Color {
         switch status {
-        case .listening, .processing: return theme.record
-        case .paused: return theme.accent
+        case .listening, .paused: return theme.record
+        case .processing, .starting: return theme.control
         default: return theme.accent
         }
     }
+    private var bigButtonStroke: Color {
+        (status == .processing || status == .starting) ? theme.hairlineStrong : .clear
+    }
+    private var bigButtonForeground: Color {
+        (status == .processing || status == .starting) ? theme.text2 : .white
+    }
     private var bigButtonIcon: String {
         switch status {
-        case .listening, .paused, .processing: return "stop.fill"
+        case .listening, .paused: return "stop.fill"
         case .completed: return "arrow.counterclockwise"
         default: return "mic"
         }
@@ -386,7 +436,6 @@ struct LiveView: View {
     private func primaryTransport() {
         switch status {
         case .ready, .denied, .nosignal, .error:
-            app.liveLanguageOption = app.liveLanguageOption
             app.resetLiveState()
             app.beginNewLiveRecording()
         case .listening, .paused:
@@ -396,20 +445,6 @@ struct LiveView: View {
             app.resetLiveState()
             app.beginNewLiveRecording()
         default: break
-        }
-    }
-
-    // MARK: Level timer
-
-    private func startLevelTimer() {
-        guard levelTimer == nil else { return }
-        levelTimer = Timer.scheduledTimer(withTimeInterval: 0.09, repeats: true) { _ in
-            Task { @MainActor in
-                guard app.liveStatus == .listening else { return }
-                let l = max(0.02, min(1.0, app.liveLevel * 3.2))
-                levels.removeFirst()
-                levels.append(Float(l) * (0.75 + 0.25 * Float.random(in: 0...1)))
-            }
         }
     }
 }

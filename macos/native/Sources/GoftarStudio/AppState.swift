@@ -112,6 +112,9 @@ final class AppState: ObservableObject {
     @Published var liveSavedProjectID: String? = nil
     @Published var liveDetectedLanguage: String? = nil
     @Published var livePeakCount: Int = 0
+    /// Bar heights rendered by Live Recording, generated only from real captured PCM chunks.
+    @Published var liveWaveform: [Float] = []
+    @Published var inputDevices: [AudioInputDevice] = []
 
     @Published var installedModels: [InstalledModel] = []
     @Published var updateCache: UpdateCache? = nil
@@ -142,7 +145,14 @@ final class AppState: ObservableObject {
     @Published var importPanelRequested = false
     @Published var modelImportRequested = false
     @Published var selectedSegmentID: String? = nil
+    @Published var selectedSegmentIDs: Set<String> = []
     @Published var transcriptView: TranscriptViewMode = .edited
+    @Published var sidebarWidth: CGFloat = 212
+    @Published var lastCopiedKind: String? = nil
+    @Published var inspectorVisible: Bool = true
+    @Published var inspectorPopoverVisible: Bool = false
+    /// Bumped whenever an undoable transcript edit is registered or replayed so menu/button enablement refreshes.
+    @Published var undoRevision: Int = 0
 
     let engine = AsrEngine.shared
     let store = ModelStore.shared
@@ -162,6 +172,12 @@ final class AppState: ObservableObject {
     private var autoDetectTask: Task<Void, Never>?
     private var livePendingProject: Project?
     private var liveStopping = false
+    private var waveformLevels = WaveformLevels(capacity: 64)
+
+    // Undo internals: snapshots are registered on the window's native UndoManager so Edit › Undo works.
+    private var lastUndoKey: String?
+    private var lastUndoTime: Date = .distantPast
+    private var isReplayingUndo = false
 
     // Queue internals
     private var processingTask: Task<Void, Never>?
@@ -178,6 +194,8 @@ final class AppState: ObservableObject {
         L10n.shared.setLanguage(loaded.uiLanguage)
         uiState = UIStateStore.load()
         sidebarCollapsed = uiState.sidebarCollapsed
+        sidebarWidth = CGFloat(min(320, max(180, uiState.sidebarWidth ?? 212)))
+        inputDevices = AudioInputDevices.list()
         exportFormat = loaded.defaultExportFormat
         exportTimestamps = loaded.exportTimestamps
         exportSpeakers = loaded.exportSpeakers
@@ -266,10 +284,51 @@ final class AppState: ObservableObject {
         if target == .settings { refreshStorageStats(); Task { await refreshDiagnostics() } }
     }
 
+    /// App setting or the system-wide Reduce Motion accessibility preference.
+    var reduceMotion: Bool {
+        settings.reduceMotion || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
     func toggleSidebar() {
-        withAnimation(.easeInOut(duration: 0.18)) { sidebarCollapsed.toggle() }
+        if reduceMotion { sidebarCollapsed.toggle() }
+        else { withAnimation(.easeInOut(duration: 0.18)) { sidebarCollapsed.toggle() } }
         uiState.sidebarCollapsed = sidebarCollapsed
+        uiState.sidebarWidth = Double(sidebarWidth)
         UIStateStore.save(uiState)
+    }
+
+    func setSidebarWidth(_ width: CGFloat, persist: Bool = false) {
+        sidebarWidth = min(320, max(180, width.rounded()))
+        if persist {
+            uiState.sidebarWidth = Double(sidebarWidth)
+            UIStateStore.save(uiState)
+        }
+    }
+
+    // MARK: Input devices
+
+    var selectedInputUID: String? {
+        get { settings.inputDeviceUID }
+    }
+
+    var selectedInputDevice: AudioInputDevice? {
+        if let uid = settings.inputDeviceUID, !uid.isEmpty { return inputDevices.first { $0.uid == uid } }
+        return inputDevices.first { $0.isDefault }
+    }
+
+    var inputDeviceLabel: String {
+        if let d = selectedInputDevice { return d.name }
+        if let uid = settings.inputDeviceUID, !uid.isEmpty { return tOr("live.inputUnavailable", "Selected input unavailable", "ورودی انتخاب‌شده در دسترس نیست") }
+        return t("live.inputDefault")
+    }
+
+    func refreshInputDevices() {
+        inputDevices = AudioInputDevices.list()
+    }
+
+    func selectInputDevice(_ uid: String) {
+        applySettings { $0.inputDeviceUID = uid.isEmpty ? nil : uid }
+        refreshInputDevices()
     }
 
     // MARK: Projects
@@ -287,20 +346,88 @@ final class AppState: ObservableObject {
     func openProject(_ id: String) {
         flushSave()
         selectedProjectID = id
+        selectedSegmentID = nil
+        selectedSegmentIDs = []
         studioTab = .transcript
         findOpen = false
         uiState.selectedProjectId = id
         go(.studio)
     }
 
-    func updateSelectedProject(debounce: Bool = true, _ mutate: (inout Project) -> Void) {
+    /// Applies an edit to the selected project. Passing `undoKey` registers a coalesced snapshot on the
+    /// window's native UndoManager; continuous text typing leaves undo to the focused NSTextView.
+    func updateSelectedProject(debounce: Bool = true, undoKey: String? = nil, actionName: String? = nil, _ mutate: (inout Project) -> Void) {
         guard let id = selectedProjectID, let idx = projects.firstIndex(where: { $0.id == id }) else { return }
+        let before = projects[idx]
         var p = projects[idx]
         mutate(&p)
+        guard p != before else { return }
         p.updatedAt = Date()
         if p.snippet.isEmpty { p.snippet = makeSnippet(p.segments) }
         projects[idx] = p
+        if let key = undoKey { registerUndo(previous: before, key: key, actionName: actionName ?? t("studio.undoEdit")) }
         if debounce { scheduleSave() } else { saveSelectedProject() }
+    }
+
+    private var windowUndoManager: UndoManager? {
+        NSApp?.keyWindow?.undoManager ?? NSApp?.mainWindow?.undoManager
+    }
+
+    private func registerUndo(previous: Project, key: String, actionName: String) {
+        guard !isReplayingUndo, let um = windowUndoManager else { return }
+        let now = Date()
+        if lastUndoKey == key, now.timeIntervalSince(lastUndoTime) < 1.2, !um.isUndoing, !um.isRedoing {
+            lastUndoTime = now
+            return
+        }
+        lastUndoKey = key
+        lastUndoTime = now
+        um.registerUndo(withTarget: self) { target in
+            MainActor.assumeIsolated { target.restoreProjectSnapshot(previous, actionName: actionName) }
+        }
+        um.setActionName(actionName)
+        undoRevision &+= 1
+    }
+
+    /// Restores a project snapshot during undo or redo, registering the inverse action.
+    func restoreProjectSnapshot(_ snapshot: Project, actionName: String) {
+        guard let idx = projects.firstIndex(where: { $0.id == snapshot.id }) else { return }
+        let current = projects[idx]
+        if let um = windowUndoManager {
+            isReplayingUndo = true
+            um.registerUndo(withTarget: self) { target in
+                MainActor.assumeIsolated { target.restoreProjectSnapshot(current, actionName: actionName) }
+            }
+            um.setActionName(actionName)
+            isReplayingUndo = false
+        }
+        var restored = snapshot
+        restored.updatedAt = Date()
+        projects[idx] = restored
+        selectedProjectID = snapshot.id
+        selectedSegmentIDs = selectedSegmentIDs.intersection(Set(snapshot.segments.map { $0.id }))
+        if let sel = selectedSegmentID, !restored.segments.contains(where: { $0.id == sel }) {
+            selectedSegmentID = selectedSegmentIDs.first
+        }
+        lastUndoKey = nil
+        undoRevision &+= 1
+        saveSelectedProject()
+    }
+
+    var canUndoTranscript: Bool { windowUndoManager?.canUndo ?? false }
+    var canRedoTranscript: Bool { windowUndoManager?.canRedo ?? false }
+
+    func undoTranscript() {
+        guard let um = windowUndoManager, um.canUndo else { return }
+        lastUndoKey = nil
+        um.undo()
+        undoRevision &+= 1
+    }
+    func redoTranscript() {
+        guard let um = windowUndoManager, um.canRedo else { return }
+        lastUndoKey = nil
+        um.redo()
+        undoRevision &+= 1
     }
 
     private func scheduleSave() {
@@ -362,7 +489,7 @@ final class AppState: ObservableObject {
     }
 
     func revertSegment(_ segmentID: String) {
-        updateSelectedProject(debounce: false) { p in
+        updateSelectedProject(debounce: false, undoKey: "revert-\(segmentID)", actionName: t("studio.restore")) { p in
             guard let i = p.segments.firstIndex(where: { $0.id == segmentID }) else { return }
             let seg = GoftarKit.revertSegment(p.segments[i])
             p.segments[i] = seg
@@ -373,7 +500,7 @@ final class AppState: ObservableObject {
     func toggleSegmentEdited(_ segmentID: String) { /* reserved */ }
 
     func mergeWithNext(_ segmentID: String) {
-        updateSelectedProject(debounce: false) { p in
+        updateSelectedProject(debounce: false, undoKey: "merge-\(segmentID)", actionName: t("studio.merge")) { p in
             guard let i = p.segments.firstIndex(where: { $0.id == segmentID }), i + 1 < p.segments.count else { return }
             let a = p.segments[i], b = p.segments[i + 1]
             let mergedText = (a.text.trimmingCharacters(in: .whitespacesAndNewlines) + " " + b.text.trimmingCharacters(in: .whitespacesAndNewlines)).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -393,7 +520,7 @@ final class AppState: ObservableObject {
     }
 
     func splitSegment(_ segmentID: String) {
-        updateSelectedProject(debounce: false) { p in
+        updateSelectedProject(debounce: false, undoKey: "split-\(segmentID)", actionName: t("studio.split")) { p in
             guard let i = p.segments.firstIndex(where: { $0.id == segmentID }) else { return }
             let seg = p.segments[i]
             let words = cleanWords(seg.words)
@@ -417,7 +544,7 @@ final class AppState: ObservableObject {
         let needle = findText
         guard !needle.isEmpty else { return }
         let replacement = replaceText
-        updateSelectedProject(debounce: false) { p in
+        updateSelectedProject(debounce: false, undoKey: "replaceAll-\(UUID().uuidString)", actionName: t("studio.replaceAll")) { p in
             for i in p.segments.indices where p.segments[i].text.contains(needle) {
                 let newText = p.segments[i].text.replacingOccurrences(of: needle, with: replacement)
                 p.segments[i] = updateSegmentText(p.segments[i], newText: newText)
@@ -450,22 +577,21 @@ final class AppState: ObservableObject {
         }
     }
     func updateCueStart(_ cueID: String, value: Double) {
-        updateSelectedProject { p in
+        updateSelectedProject(undoKey: "cueStart-\(cueID)", actionName: t("studio.cues")) { p in
             materializeCues(&p)
-            guard let i = p.cues?.firstIndex(where: { $0.id == cueID }), let c = p.cues?[i] else { return }
+            guard let i = p.cues?.firstIndex(where: { $0.id == cueID }) else { return }
             let start = max(0, value); p.cues?[i].start = start; if p.cues![i].end < start + 0.05 { p.cues?[i].end = start + 0.05 }
-            _ = c
         }
     }
     func updateCueEnd(_ cueID: String, value: Double) {
-        updateSelectedProject { p in
+        updateSelectedProject(undoKey: "cueEnd-\(cueID)", actionName: t("studio.cues")) { p in
             materializeCues(&p)
             guard let i = p.cues?.firstIndex(where: { $0.id == cueID }), let c = p.cues?[i] else { return }
             p.cues?[i].end = max(c.start + 0.05, value)
         }
     }
     func addCue() {
-        updateSelectedProject(debounce: false) { p in
+        updateSelectedProject(debounce: false, undoKey: "addCue-\(UUID().uuidString)", actionName: t("studio.addCue")) { p in
             materializeCues(&p)
             let cues = p.cues ?? []
             let start = cues.last?.end ?? 0
@@ -473,13 +599,59 @@ final class AppState: ObservableObject {
         }
     }
     func deleteCue(_ cueID: String) {
-        updateSelectedProject(debounce: false) { p in
+        updateSelectedProject(debounce: false, undoKey: "deleteCue-\(cueID)", actionName: t("studio.cues")) { p in
             materializeCues(&p)
             p.cues?.removeAll { $0.id == cueID }
         }
     }
     func resetAutoCues() {
-        updateSelectedProject(debounce: false) { p in p.cues = nil }
+        updateSelectedProject(debounce: false, undoKey: "resetCues-\(UUID().uuidString)", actionName: t("studio.resetAuto")) { p in p.cues = nil }
+    }
+    func setSpeaker(_ segmentID: String, speaker: String) {
+        updateSelectedProject(undoKey: "speaker-\(segmentID)", actionName: t("studio.speaker")) { p in
+            guard let i = p.segments.firstIndex(where: { $0.id == segmentID }) else { return }
+            let trimmed = speaker.trimmingCharacters(in: .whitespacesAndNewlines)
+            p.segments[i].speaker = trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    // MARK: Paragraph selection
+
+    func isSegmentSelected(_ id: String) -> Bool { selectedSegmentIDs.contains(id) }
+
+    func selectSegment(_ id: String, toggle: Bool) {
+        if toggle {
+            if selectedSegmentIDs.contains(id) {
+                selectedSegmentIDs.remove(id)
+                if selectedSegmentID == id { selectedSegmentID = selectedSegmentIDs.isEmpty ? nil : selectedSegmentIDs.first }
+            } else {
+                selectedSegmentIDs.insert(id)
+                if selectedSegmentID == nil { selectedSegmentID = id }
+            }
+        } else {
+            selectedSegmentIDs = [id]
+            selectedSegmentID = id
+        }
+    }
+
+    func clearSegmentSelection() {
+        selectedSegmentID = nil
+        selectedSegmentIDs = []
+    }
+
+    func selectAllSegments() {
+        guard let p = selectedProject else { return }
+        selectedSegmentIDs = Set(p.segments.map { $0.id })
+        if selectedSegmentID == nil { selectedSegmentID = p.segments.first?.id }
+    }
+
+    /// Segments currently selected, in transcript order.
+    var orderedSelectedSegments: [Segment] {
+        guard let p = selectedProject else { return [] }
+        let picked = p.segments.filter { selectedSegmentIDs.contains($0.id) }
+        if !picked.isEmpty { return picked }
+        if let id = selectedSegmentID, let seg = p.segments.first(where: { $0.id == id }) { return [seg] }
+        return []
     }
 
     func exportOptions(format: ExportFormat? = nil) -> ExportOptions {
@@ -504,12 +676,143 @@ final class AppState: ObservableObject {
         return (text, name)
     }
 
-    func copySelectedExport() {
+    // MARK: Clipboard
+
+    func copyToast(kind: TranscriptCopyKind, original: Bool = false) -> String {
+        switch kind {
+        case .cleanText, .paragraphs, .continuous:
+            return tOr("copy.done.text", "Copied as text", "به‌صورت متن رونوشت شد")
+        case .timestamps:
+            return tOr("copy.done.timestamps", "Copied with timestamps", "با زمان‌ها رونوشت شد")
+        case .speakers:
+            return tOr("copy.done.speakers", "Copied with speaker labels", "با نام گویندگان رونوشت شد")
+        case .markdown:
+            return tOr("copy.done.markdown", "Copied as Markdown", "به‌صورت مارک‌داون رونوشت شد")
+        case .srt, .vtt, .sbv:
+            return tOr("copy.done.subtitles", "Subtitles copied", "زیرنویس رونوشت شد")
+        }
+    }
+
+    /// Copies a full transcript, a subset of paragraphs or the persisted full selection using the shared
+    /// export serializers. Never mutates the stored project.
+    @discardableResult
+    func copyTranscript(kind: TranscriptCopyKind, project: Project? = nil, original: Bool = false, segments: [Segment]? = nil, confirm: Bool = true) -> Bool {
+        guard let target = project ?? selectedProject else { return false }
+        if target.id == selectedProjectID { flushSave() }
+        let latest = projects.first(where: { $0.id == target.id }) ?? target
+        let text = TranscriptClipboard.render(project: latest, kind: kind, original: original, segments: segments)
+        return writeClipboard(text, kind: kind, original: original, confirm: confirm)
+    }
+
+    @discardableResult
+    func copyProjectTranscript(id: String, kind: TranscriptCopyKind) -> Bool {
+        guard let p = projects.first(where: { $0.id == id }) else { return false }
+        if id == selectedProjectID { flushSave() }
+        let latest = projects.first(where: { $0.id == id }) ?? p
+        return writeClipboard(TranscriptClipboard.render(project: latest, kind: kind), kind: kind, original: false)
+    }
+
+    @discardableResult
+    func copySegment(_ segmentID: String, kind: TranscriptCopyKind, original: Bool = false) -> Bool {
+        guard let seg = selectedProject?.segments.first(where: { $0.id == segmentID }) else { return false }
         flushSave()
-        guard let r = renderSelectedExport() else { return }
+        return writeClipboard(TranscriptClipboard.renderSegment(seg, kind: kind, original: original), kind: kind, original: original)
+    }
+
+    /// Copies the current multi-paragraph selection (or the single focused paragraph) in the given profile.
+    @discardableResult
+    func copySelectedSegments(kind: TranscriptCopyKind, original: Bool = false) -> Bool {
+        let segs = orderedSelectedSegments
+        guard let first = segs.first else { return false }
+        if segs.count == 1 {
+            return copySegment(first.id, kind: kind, original: original)
+        }
+        return copyTranscript(kind: kind, original: original, segments: segs)
+    }
+
+    /// Default full-transcript copy: clean text without timestamps, paragraph structure preserved.
+    @discardableResult
+    func copySelectedExport() -> Bool {
+        copyTranscript(kind: .cleanText, project: selectedProject, original: false)
+    }
+
+    /// Copies the Export sheet preview using the sheet's chosen format and options.
+    @discardableResult
+    func copyExportText() -> Bool {
+        flushSave()
+        guard let r = renderSelectedExport() else { return false }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(r.text, forType: .string)
-        showToast(t("studio.copied"))
+        showToast(tOr("copy.done.export", "Copied using export settings", "با تنظیمات خروجی رونوشت شد"))
+        return true
+    }
+
+    @discardableResult
+    private func writeClipboard(_ text: String, kind: TranscriptCopyKind, original: Bool, confirm: Bool = true) -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            if confirm { showToast(tOr("copy.none", "Nothing to copy", "چیزی برای رونوشت نیست")) }
+            return false
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        lastCopiedKind = kind.rawValue
+        if confirm { showToast(copyToast(kind: kind, original: original)) }
+        return true
+    }
+
+    // MARK: Transcript backup archives
+
+    func encodeSelectedBackup() -> (text: String, name: String)? {
+        guard let p = selectedProject else { return nil }
+        guard let text = try? ProjectArchiveCodec.encode(p) else { return nil }
+        return (text, Exporters.defaultBaseName(p) + ".goftar.json")
+    }
+
+    func exportBackupPanel() {
+        flushSave()
+        guard let r = encodeSelectedBackup() else { return }
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = r.name
+        panel.canCreateDirectories = true
+        panel.isExtensionHidden = false
+        if let type = UTType(filenameExtension: "json") { panel.allowedContentTypes = [type] }
+        if panel.runModal() == .OK, let url = panel.url {
+            do { try r.text.write(to: url, atomically: true, encoding: .utf8); showToast(tOr("library.backupDone", "Backup saved", "پشتیبان ذخیره شد")) }
+            catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    /// Imports a portable `.goftar.json` transcript backup as a new project with fresh identifiers.
+    @discardableResult
+    func importBackup(from url: URL) throws -> String {
+        let data = try Data(contentsOf: url)
+        guard let text = String(data: data, encoding: .utf8) else { throw ProjectArchiveError.invalidFormat }
+        let archive = try ProjectArchiveCodec.decode(text)
+        let suffix = tOr("library.backupSuffix", " (imported)", " (واردشده)")
+        let restored = ProjectArchiveCodec.restoredCopy(from: archive, nameSuffix: suffix)
+        try AppPaths.ensure()
+        try projectStore.save(restored)
+        refreshProjects()
+        selectedProjectID = restored.id
+        uiState.selectedProjectId = restored.id
+        UIStateStore.save(uiState)
+        showToast(tOr("library.importBackupDone", "Backup imported", "پشتیبان وارد شد"))
+        return restored.id
+    }
+
+    func importBackupPanel() {
+        let panel = NSOpenPanel()
+        panel.title = tOr("library.importBackup", "Import transcript backup", "ورود پشتیبان متن")
+        panel.prompt = tOr("library.importBackupAction", "Import", "ورود")
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        if let type = UTType(filenameExtension: "json") { panel.allowedContentTypes = [type] }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            _ = try importBackup(from: url)
+            go(.library)
+        } catch { errorMessage = error.localizedDescription }
     }
 
     func exportSelected(format: ExportFormat? = nil) {
@@ -534,6 +837,7 @@ final class AppState: ObservableObject {
         autoDetectTask?.cancel(); autoDetectTask = nil
         liveSessionReady = false
         liveRecordedPCM = []; livePreBuffer = []; pendingLiveChunks = []
+        waveformLevels.reset(); liveWaveform = []
         liveCommitted = []; livePartial = []; liveElapsed = 0; liveLevel = 0
         liveError = nil; livePendingProject = nil; liveSavedProjectID = nil; liveDetectedLanguage = nil; liveStopping = false
         liveStatus = .ready
@@ -573,8 +877,10 @@ final class AppState: ObservableObject {
                 liveStatus = .error; liveError = error.localizedDescription; return
             }
         }
+        refreshInputDevices()
         do {
             try await capture.start(
+                deviceUID: settings.inputDeviceUID,
                 onChunk: { [weak self] chunk in Task { @MainActor in self?.handleLiveChunk(chunk) } },
                 onLevel: { [weak self] level in Task { @MainActor in if self?.liveStatus == .listening { self?.liveLevel = level } } },
                 onError: { [weak self] message in Task { @MainActor in self?.handleCaptureFailure(message) } }
@@ -589,16 +895,30 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// Handles route changes, device removal, sleep and capture failures. A take with enough audio is
+    /// settled and kept instead of being discarded; capture always stops and the waveform freezes.
     private func handleCaptureFailure(_ message: String) {
-        guard liveStatus.isActive else { return }
+        guard liveStatus.isActive, !liveStopping else { return }
         capture.stop()
-        liveStatus = .error; liveError = message
+        liveError = message
+        if liveStatus == .paused { liveStatus = .error; return }
+        if liveRecordedPCM.count >= 8_000 {
+            liveStopping = true
+            liveLevel = 0
+            liveStatus = .processing
+            Task { await finishLive(interruptedMessage: message) }
+        } else {
+            liveLevel = 0
+            liveStatus = .error
+        }
     }
 
     private func handleLiveChunk(_ chunk: [Float]) {
         guard liveStatus == .listening, !liveStopping else { return }
         liveRecordedPCM.append(contentsOf: chunk)
         liveElapsed = Double(liveRecordedPCM.count) / 16_000.0
+        waveformLevels.ingest(samples: chunk)
+        liveWaveform = waveformLevels.bars
         if liveSessionReady {
             pendingLiveChunks.append(chunk)
             drainLive()
@@ -673,11 +993,12 @@ final class AppState: ObservableObject {
         Task {
             do {
                 try await capture.start(
+                    deviceUID: settings.inputDeviceUID,
                     onChunk: { [weak self] chunk in Task { @MainActor in self?.handleLiveChunk(chunk) } },
                     onLevel: { [weak self] level in Task { @MainActor in if self?.liveStatus == .listening { self?.liveLevel = level } } },
                     onError: { [weak self] message in Task { @MainActor in self?.handleCaptureFailure(message) } }
                 )
-            } catch { liveStatus = .error; liveError = error.localizedDescription }
+            } catch { capture.stop(); liveStatus = .error; liveError = error.localizedDescription }
         }
     }
 
@@ -690,7 +1011,7 @@ final class AppState: ObservableObject {
         Task { await finishLive() }
     }
 
-    private func finishLive() async {
+    private func finishLive(interruptedMessage: String? = nil) async {
         let detect = autoDetectTask
         await detect?.value
         if let push = livePushTask { await push.value }
@@ -705,7 +1026,7 @@ final class AppState: ObservableObject {
         liveElapsed = Double(liveRecordedPCM.count) / 16_000.0
         guard liveRecordedPCM.count >= 8_000 else {
             liveStatus = .nosignal
-            liveError = t("live.noSignalBody")
+            liveError = interruptedMessage ?? t("live.noSignalBody")
             return
         }
         let segments = segmentsFromWords(liveCommitted)
@@ -723,6 +1044,7 @@ final class AppState: ObservableObject {
             cueSettings: settings.cueSettings, status: .ready, snippet: makeSnippet(segments)
         )
         livePendingProject = project
+        if let message = interruptedMessage { liveError = message }
         liveStatus = .completed
     }
 
@@ -734,6 +1056,7 @@ final class AppState: ObservableObject {
         do {
             try projectStore.save(project)
             liveSavedProjectID = project.id
+            liveError = nil
             refreshProjects()
             showToast(t("live.savedNote"))
             return project.id

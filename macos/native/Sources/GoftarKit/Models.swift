@@ -113,7 +113,7 @@ public struct LanguageInfo: Codable, Hashable, Sendable {
     public var displayCode: String { asr ?? detected ?? "" }
 }
 
-public struct Project: Codable, Identifiable, Sendable {
+public struct Project: Codable, Identifiable, Equatable, Sendable {
     public var schema: Int = 1
     public var id: String
     public var name: String

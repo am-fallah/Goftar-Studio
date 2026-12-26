@@ -10,40 +10,50 @@ struct ModelsView: View {
     private var theme: Theme { _theme.wrappedValue }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScreenTopBar(title: app.t("models.title")) {
-                CarbonSearchField(placeholder: app.t("common.search"), text: _app.projectedValue.modelSearch, width: 230)
-                Button { app.importModelPanel() } label: {
-                    HStack(spacing: 6) { CarbonIcon(name: "folder", size: 12); Text(app.t("models.importLocal")) }
+        GeometryReader { geo in
+            let inspectorWidth = min(322, max(250, geo.size.width * 0.36))
+            let showInspector = geo.size.width >= 680
+            VStack(spacing: 0) {
+                ScreenTopBar(title: app.t("models.title")) {
+                    ViewThatFits(in: .horizontal) {
+                        CarbonSearchField(placeholder: app.t("common.search"), text: _app.projectedValue.modelSearch, width: 230)
+                        CarbonSearchField(placeholder: app.t("common.search"), text: _app.projectedValue.modelSearch, width: 150)
+                    }
+                    Button { app.importModelPanel() } label: {
+                        HStack(spacing: 6) { CarbonIcon(name: "folder", size: 12); Text(app.t("models.importLocal")).lineLimit(1) }
+                    }
+                    .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                    .disabled(app.installingModelID != nil)
+                    Button { app.checkModelUpdates() } label: {
+                        HStack(spacing: 6) {
+                            if app.checkingUpdates { ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 11, height: 11) }
+                            else { CarbonIcon(name: "arrow.clockwise", size: 11.5, weight: .semibold) }
+                            Text(app.t("models.checkUpdates")).lineLimit(1)
+                        }
+                    }
+                    .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                    .disabled(app.checkingUpdates || app.installingModelID != nil)
                 }
-                .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
-                .disabled(app.installingModelID != nil)
-                Button { app.checkModelUpdates() } label: {
-                    HStack(spacing: 6) {
-                        if app.checkingUpdates { ProgressView().controlSize(.mini).scaleEffect(0.7).frame(width: 11, height: 11) }
-                        else { CarbonIcon(name: "arrow.clockwise", size: 11.5, weight: .semibold) }
-                        Text(app.t("models.checkUpdates"))
+                HStack(spacing: 0) {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            storageRow
+                            installedSection
+                            helpersSection
+                            availableSection
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.top, 14)
+                        .padding(.bottom, 32)
+                    }
+                    .frame(maxWidth: .infinity)
+                    if showInspector {
+                        ModelInspectorView()
+                            .frame(width: inspectorWidth)
                     }
                 }
-                .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
-                .disabled(app.checkingUpdates || app.installingModelID != nil)
             }
-            HStack(spacing: 0) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        storageRow
-                        installedSection
-                        helpersSection
-                        availableSection
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 14)
-                    .padding(.bottom, 32)
-                }
-                .frame(maxWidth: .infinity)
-                ModelInspectorView()
-                    .frame(width: 322)
-            }
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
         .background(theme.content)
         .onAppear { app.refreshModels() }
@@ -53,18 +63,27 @@ struct ModelsView: View {
 
     private var storageRow: some View {
         HStack(spacing: 12) {
-            Text(app.t("models.storage")).font(app.font(12.5)).foregroundStyle(theme.text2)
+            Text(app.t("models.storage")).font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(1).fixedSize(horizontal: true, vertical: false)
             GeometryReader { geo in
                 ZStack(alignment: .leading) {
                     Capsule().fill(theme.control).frame(height: 6)
                     Capsule().fill(theme.accent).frame(width: max(6, geo.size.width * min(1, CGFloat(app.storageModelsBytes) / CGFloat(max(1, 512 * 1_000_000)))), height: 6)
                 }.frame(maxHeight: .infinity)
             }
-            .frame(width: 190, height: 18)
-            Text(app.num(formatSizeMB(app.storageModelsBytes))).font(app.font(12.5, .medium)).foregroundStyle(theme.text)
-            Text("· \(app.num(app.installCount)) \(app.t("settings.packsInstalled"))").font(app.font(12)).foregroundStyle(theme.text3)
-            Spacer()
-            Text(app.t("models.packs")).font(app.font(12)).foregroundStyle(theme.text3)
+            .frame(minWidth: 48, idealWidth: 190, maxWidth: 190, minHeight: 18, idealHeight: 18, maxHeight: 18)
+            Text(app.num(formatSizeMB(app.storageModelsBytes))).font(app.font(12.5, .medium)).foregroundStyle(theme.text).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Text("· \(app.num(app.installCount)) \(app.t("settings.packsInstalled"))").font(app.font(12)).foregroundStyle(theme.text3).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 4)
+                    Text(app.t("models.packs")).font(app.font(12)).foregroundStyle(theme.text3).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                }
+                HStack(spacing: 8) {
+                    Text("· \(app.num(app.installCount)) \(app.t("settings.packsInstalled"))").font(app.font(12)).foregroundStyle(theme.text3).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                }
+                EmptyView()
+            }
         }
         .padding(.bottom, 16)
     }

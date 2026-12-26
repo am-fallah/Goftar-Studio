@@ -155,6 +155,10 @@ enum SelfTest {
         try check(decoded.theme == .dark && decoded.uiLanguage == .fa && decoded.editorFontSize == 18, "settings persisted to disk")
         try check(L10n.shared.has("nav.live") && L10n.shared.string("nav.live", .fa) != "nav.live", "English and Persian strings loaded", "\(L10n.shared.languageCount.en)/\(L10n.shared.languageCount.fa)")
 
+        // 9. Phase Three: clipboard profiles, waveform envelope, backup archive, responsive layout,
+        // localisation, undo snapshots.
+        try phaseThreeChecks(project: project)
+
         jsonPrint(["ok": true, "checks": results.count, "failed": results.filter { ($0["ok"] as? Bool) != true }.count, "results": results])
     }
 }
@@ -162,3 +166,242 @@ enum SelfTest {
 private extension Project {
     func cursorSettingsMatch(_ other: Project) -> Bool { cueSettings == other.cueSettings }
 }
+
+final class UndoBox: NSObject, @unchecked Sendable {
+    var value: Project
+    let um = UndoManager()
+    init(_ p: Project) {
+        value = p
+        um.groupsByEvent = false
+    }
+    func record(_ newValue: Project, action: String) {
+        let old = value
+        value = newValue
+        um.beginUndoGrouping()
+        um.registerUndo(withTarget: self) { t in
+            let redo = t.value
+            t.value = old
+            t.um.setActionName(action)
+            t.um.registerUndo(withTarget: t) { t2 in t2.value = redo }
+        }
+        um.setActionName(action)
+        um.endUndoGrouping()
+    }
+}
+
+extension SelfTest {
+    static func phaseThreeChecks(project base: Project) throws {
+        // --- Clipboard profiles ---
+        var p = base
+        p.offset = 2.0
+        p.segments = [
+            Segment(id: "seg-a", start: 1.0, end: 3.0, text: "سلام\u{200C}دنیا، Hello 2026!", words: [Word(text: "سلام\u{200C}دنیا،", start: 1.0, end: 2.0), Word(text: "Hello", start: 2.0, end: 2.5), Word(text: "2026!", start: 2.5, end: 3.0)], paraBreakBefore: false),
+            Segment(id: "seg-b", start: 3.5, end: 5.0, text: "خط\nدوم  Test", words: [Word(text: "خط", start: 3.5, end: 4.0), Word(text: "دوم", start: 4.0, end: 4.5), Word(text: "Test", start: 4.5, end: 5.0)], paraBreakBefore: false)
+        ]
+        p.segments[0].speaker = "گوینده ۱"
+        p.segments[0].edited = true
+        p.segments[0].originalText = "متن اصلی"
+        p.cues = [Cue(id: "cue-custom", start: 0, end: 9, text: "CUSTOM CUE")]
+        p.cueSettings = CueSettings()
+        let originalSnapshot = p
+
+        // Default Copy is clean edited text without timestamps or speaker prefixes.
+        let clean = TranscriptClipboard.render(project: p, kind: .cleanText)
+        try check(clean == "سلام\u{200C}دنیا، Hello 2026!\nخط\nدوم  Test\n", "copy: clean text preserves edited text, ZWNJ, mixed script, whitespace and paragraph breaks", clean.debugDescription)
+        try check(!clean.contains("00:00:0") && !clean.contains("گوینده") && !clean.contains("CUSTOM"), "copy: clean text has no timestamps, speaker labels or cues")
+        try check(clean.contains("سلام\u{200C}دنیا") && clean.contains("Hello 2026!"), "copy: Persian ZWNJ and mixed Latin/digits survive verbatim")
+
+        let paragraphs = TranscriptClipboard.render(project: p, kind: .paragraphs)
+        try check(paragraphs == "سلام\u{200C}دنیا، Hello 2026!\n\nخط\nدوم  Test\n", "copy: paragraphs separated by one blank line", paragraphs.debugDescription)
+        let continuous = TranscriptClipboard.render(project: p, kind: .continuous)
+        try check(continuous == "سلام\u{200C}دنیا، Hello 2026! خط دوم Test", "copy: continuous collapses whitespace and preserves ZWNJ", continuous.debugDescription)
+        try check(!continuous.contains("\n") && continuous.unicodeScalars.contains { $0.value == 0x200C }, "copy: continuous has no line breaks and preserves ZWNJ")
+
+        let timed = TranscriptClipboard.render(project: p, kind: .timestamps)
+        try check(timed.contains("[00:00:03] سلام\u{200C}دنیا") && timed.contains("[00:00:05] خط"), "copy: timestamps apply project offset", timed.replacingOccurrences(of: "\n", with: " | "))
+        let withSpeakers = TranscriptClipboard.render(project: p, kind: .speakers)
+        try check(withSpeakers.hasPrefix("گوینده ۱: سلام\u{200C}دنیا") && withSpeakers.contains("\nخط"), "copy: speaker labels only on labelled paragraphs", withSpeakers.replacingOccurrences(of: "\n", with: " | "))
+        try check(TranscriptClipboard.hasSpeakers(p), "copy: speakers detected when present")
+
+        var unlabelled = p
+        unlabelled.segments[0].speaker = nil
+        try check(!TranscriptClipboard.hasSpeakers(unlabelled), "copy: speakers not detected when absent")
+        let noSpeakerCopy = TranscriptClipboard.render(project: unlabelled, kind: .speakers)
+        try check(!noSpeakerCopy.contains(":") && noSpeakerCopy == TranscriptClipboard.render(project: unlabelled, kind: .cleanText), "copy: speaker profile does not invent labels")
+
+        let md = TranscriptClipboard.render(project: p, kind: .markdown)
+        try check(md.contains("# ") && md.contains("**گوینده ۱** سلام\u{200C}دنیا"), "copy: Markdown reuses exporter with bold speaker")
+
+        // Subtitle copy equals the exporter serializers and keeps custom cues for the full transcript.
+        for kind in [TranscriptCopyKind.srt, .vtt, .sbv] {
+            let o = TranscriptClipboard.options(for: kind)
+            let expected = Exporters.render(p, o)
+            let got = TranscriptClipboard.render(project: p, kind: kind)
+            try check(got == expected, "copy: \(kind.rawValue) equals exporter output", "\(got.count) chars")
+            try check(!got.isEmpty, "copy: \(kind.rawValue) non-empty")
+        }
+        let srtFull = TranscriptClipboard.render(project: p, kind: .srt)
+        try check(srtFull.contains("CUSTOM CUE") && srtFull.contains("-->"), "copy: full SRT honours project custom cues")
+        let vttFull = TranscriptClipboard.render(project: p, kind: .vtt)
+        try check(vttFull.hasPrefix("WEBVTT"), "copy: WebVTT header present")
+        let sbvFull = TranscriptClipboard.render(project: p, kind: .sbv)
+        let sbvRange = sbvFull.range(of: #"\d+:\d\d:\d\d\.\d{3},\d+:\d\d:\d\d\.\d{3}"#, options: .regularExpression)
+        try check(sbvRange != nil && sbvFull.contains("CUSTOM CUE"), "copy: SBV uses comma timestamps", sbvFull.replacingOccurrences(of: "\n", with: " | "))
+
+        // Subset copy drops project-wide custom cues and only contains the requested paragraphs.
+        let subset = TranscriptClipboard.render(project: p, kind: .cleanText, segments: [p.segments[0]])
+        try check(subset == "سلام\u{200C}دنیا، Hello 2026!\n", "copy: selected paragraphs only", subset.debugDescription)
+        let subsetSRT = TranscriptClipboard.render(project: p, kind: .srt, segments: [p.segments[0]])
+        try check(!subsetSRT.contains("CUSTOM CUE") && subsetSRT.contains("سلام\u{200C}دنیا"), "copy: subset SRT ignores project custom cues")
+
+        // Single paragraph copies (hover button / paragraph context menu).
+        try check(TranscriptClipboard.renderSegment(p.segments[0], kind: .cleanText) == "سلام\u{200C}دنیا، Hello 2026!", "copy: paragraph plain text")
+        try check(TranscriptClipboard.renderSegment(p.segments[0], kind: .timestamps) == "[00:00:01] سلام\u{200C}دنیا، Hello 2026!", "copy: paragraph timestamp")
+        try check(TranscriptClipboard.renderSegment(p.segments[0], kind: .speakers) == "گوینده ۱: سلام\u{200C}دنیا، Hello 2026!", "copy: paragraph speaker")
+        try check(TranscriptClipboard.renderSegment(p.segments[1], kind: .continuous) == "خط دوم Test", "copy: paragraph continuous collapses line breaks")
+        let segSRT = TranscriptClipboard.renderSegment(p.segments[0], kind: .srt)
+        try check(segSRT.contains("-->") && segSRT.contains("سلام\u{200C}دنیا") && !segSRT.contains("CUSTOM"), "copy: paragraph SRT", segSRT.replacingOccurrences(of: "\n", with: " | "))
+        try check(TranscriptClipboard.renderSegment(p.segments[1], kind: .markdown) == "خط\nدوم  Test", "copy: paragraph Markdown without speaker is plain text")
+
+        // Original vs edited and no silent normalization or digit conversion.
+        let originalCopy = TranscriptClipboard.render(project: p, kind: .cleanText, original: true)
+        try check(originalCopy.contains("متن اصلی") && !originalCopy.contains("Hello 2026!"), "copy: original profile uses untouched ASR text", originalCopy.debugDescription)
+        var arabic = p
+        arabic.cues = nil
+        arabic.offset = 0
+        arabic.segments = [Segment(id: "seg-ar", start: 0, end: 1, text: "كتاب عربي ۱۲۳ و 456", words: [], paraBreakBefore: false)]
+        let rawCopy = TranscriptClipboard.render(project: arabic, kind: .cleanText)
+        try check(rawCopy.contains("كتاب عربي") && rawCopy.contains("۱۲۳") && rawCopy.contains("456"), "copy: no silent Persian letter/digit normalization", rawCopy)
+        let arabicSrt = TranscriptClipboard.render(project: arabic, kind: .srt)
+        try check(arabicSrt.contains("كتاب عربي") && arabicSrt.contains("۱۲۳"), "copy: subtitle text stays verbatim", arabicSrt.replacingOccurrences(of: "\n", with: " | "))
+
+        // Rendering never mutates the stored project.
+        try check(p == originalSnapshot, "copy: stored transcript and cues are unchanged after every profile")
+        try check(p.cues?.first?.text == "CUSTOM CUE" && p.segments[0].text == "سلام\u{200C}دنیا، Hello 2026!", "copy: stored text and cues intact")
+
+        // --- Waveform envelope ---
+        var wf = WaveformLevels(capacity: 16)
+        try check(wf.targetLevel(rms: 0) == 0 && wf.targetLevel(rms: 0.001) == 0, "waveform: true silence maps to zero")
+        try check(wf.targetLevel(rms: 0.2) > 0.5 && wf.targetLevel(rms: 10) <= 1, "waveform: level clamped to 1")
+        for _ in 0..<40 { wf.ingest(rms: 0, peak: 0) }
+        try check(wf.bars.count == 16 && wf.bars.allSatisfy { $0 == 0 }, "waveform: silence stays flat and capacity is bounded")
+        let speech = wf.ingest(rms: 0.2, peak: 0.4)
+        try check(speech > 0.3 && speech <= 1, "waveform: speech rises", String(format: "%.3f", speech))
+        let decay1 = wf.ingest(rms: 0, peak: 0)
+        let decay2 = wf.ingest(rms: 0, peak: 0)
+        try check(decay1 > 0 && decay1 < speech && decay2 <= decay1, "waveform: peak decays smoothly", "\(decay1) -> \(decay2)")
+        for _ in 0..<80 { _ = wf.ingest(rms: 0, peak: 0) }
+        try check(wf.bars.last == 0 && wf.bars.allSatisfy { $0 == 0 }, "waveform: settles to exact zero after silence")
+        wf.reset()
+        try check(wf.bars.isEmpty, "waveform: reset clears history")
+        var wfPCM = WaveformLevels(capacity: 320)
+        wfPCM.ingest(samples: [Float](repeating: 0, count: 512 * 6))
+        try check(wfPCM.bars.count == 6 && wfPCM.bars.allSatisfy { $0 == 0 }, "waveform: silent PCM produces zero bars")
+        var sine: [Float] = []
+        for i in 0..<(512 * 12) { sine.append(0.3 * sin(Float(i) * 2 * .pi / 64)) }
+        let analysed = WaveformLevels.analyze(samples: sine)
+        try check(analysed.count == 12, "waveform: analyze splits into 512-sample windows", "\(analysed.count)")
+        let expectedRMS = Float(0.3 / sqrt(2.0))
+        try check(abs(analysed[0].rms - expectedRMS) < 0.01 && abs(analysed[0].peak - 0.3) < 0.01, "waveform: RMS and peak from PCM", String(format: "rms=%.3f peak=%.3f", analysed[0].rms, analysed[0].peak))
+        var wfSine = WaveformLevels(capacity: 64)
+        wfSine.ingest(samples: sine)
+        try check(wfSine.bars.count == 12 && (wfSine.bars.max() ?? 0) > 0.5 && wfSine.bars.allSatisfy { $0 >= 0 && $0 <= 1 }, "waveform: real PCM maps to bounded bars")
+        wfSine.ingest(samples: [Float](repeating: 0, count: 512 * 3))
+        try check(wfSine.bars.suffix(3).allSatisfy { $0 > 0 && $0 < (wfSine.bars.max() ?? 0) }, "waveform: trailing silence shows decay, not noise")
+
+        // --- Backup archive ---
+        let encoded = try ProjectArchiveCodec.encode(p, date: Date(timeIntervalSince1970: 1_800_000_000))
+        try check(encoded.contains("goftar.project-archive.v1") && encoded.contains("CUSTOM CUE"), "archive: schema and cues encoded")
+        let decodedArchive = try ProjectArchiveCodec.decode(encoded)
+        try check(decodedArchive.project.name == p.name && decodedArchive.project.segments.count == 2 && decodedArchive.project.segments[0].speaker == "گوینده ۱", "archive: round trip keeps metadata and speakers")
+        try check(decodedArchive.project.segments[0].text == "سلام\u{200C}دنیا، Hello 2026!" && decodedArchive.project.segments[0].originalText == "متن اصلی" && decodedArchive.project.cues?.first?.text == "CUSTOM CUE", "archive: edited text, original text and cues survive")
+        func decodeError(_ text: String) -> String {
+            do { _ = try ProjectArchiveCodec.decode(text); return "none" } catch { return error.localizedDescription }
+        }
+        try check(decodeError("") == ProjectArchiveError.empty.localizedDescription, "archive: empty file rejected", decodeError(""))
+        try check(decodeError("{\"hello\":1}") == ProjectArchiveError.invalidFormat.localizedDescription, "archive: foreign JSON rejected", decodeError("{\"hello\":1}"))
+        try check(decodeError(encoded.replacingOccurrences(of: "goftar.project-archive.v1", with: "goftar.project-archive.v9")).contains("unsupported schema"), "archive: unknown schema rejected")
+
+        var dirty = p
+        dirty.segments.append(Segment(id: "seg-a", start: -4, end: -9, text: "clamped", words: [], paraBreakBefore: false))
+        dirty.segments[1].start = 8
+        dirty.segments[1].end = 2
+        dirty.segments[1].speaker = "   "
+        dirty.mediaPath = "/definitely/not/a/real/file-\(UUID().uuidString).wav"
+        dirty.sourcePath = "/tmp/source.wav"
+        dirty.status = .transcribing
+        dirty.offset = 99_999
+        dirty.name = "  "
+        let restored = ProjectArchiveCodec.restoredCopy(from: ProjectArchive(project: dirty), date: Date(timeIntervalSince1970: 1_800_000_100), nameSuffix: " (imported)")
+        try check(restored.id != dirty.id && restored.id.hasPrefix("prj-"), "archive: restored project gets fresh ID")
+        try check(restored.name == "Imported transcript", "archive: blank name replaced", restored.name)
+        try check(Set(restored.segments.map { $0.id }).count == restored.segments.count && restored.segments.filter { $0.id == "seg-a" }.count == 1, "archive: duplicate segment IDs are replaced")
+        try check(restored.segments[2].start == 0 && restored.segments[2].end == 0, "archive: negative timings clamped")
+        try check(restored.segments[1].start == 8 && restored.segments[1].end == 8, "archive: inverted timings repaired")
+        try check(restored.segments[1].speaker == nil, "archive: blank speaker cleared")
+        try check(restored.mediaPath == nil && restored.sourcePath == nil, "archive: missing media path dropped")
+        try check(restored.status == .ready && restored.offset == 3600, "archive: status normalized and offset clamped")
+        try check(restored.cues?.first?.text == "CUSTOM CUE", "archive: cues preserved")
+        let restoredDup = ProjectArchiveCodec.restoredCopy(from: ProjectArchive(project: dirty), nameSuffix: " (imported)")
+        try check(restoredDup.name.hasSuffix(" (imported)") == false && restoredDup.name == "Imported transcript", "archive: blank name not suffixed")
+        try check(dirty.segments.count == 3 && dirty.mediaPath != nil, "archive: source project unchanged by restore validation")
+        var named = p
+        named.name = "Backup"
+        named.mediaPath = nil
+        try check(ProjectArchiveCodec.restoredCopy(from: ProjectArchive(project: named), nameSuffix: " (imported)").name == "Backup (imported)", "archive: name suffix used for named projects")
+
+        // --- Responsive layout invariants ---
+        try check(LibraryColumns.forWidth(940) == .wide && LibraryColumns.forWidth(939.9) == .medium, "layout: wide/medium library breakpoint")
+        try check(LibraryColumns.forWidth(800) == .medium && LibraryColumns.forWidth(799.9) == .compact, "layout: medium/compact library breakpoint")
+        try check(LibraryColumns.wide.columnCount == 7 && LibraryColumns.medium.columnCount == 6 && LibraryColumns.compact.columnCount == 4, "layout: column counts by width")
+        try check(LibraryColumns.medium.type == false && LibraryColumns.medium.words && LibraryColumns.medium.language, "layout: type column drops first")
+        try check(LibraryColumns.compact.words == false && LibraryColumns.compact.language == false && LibraryColumns.compact.duration && LibraryColumns.compact.modified, "layout: compact keeps duration and modified")
+        try check(LibraryColumns.compact.secondaryWidth == LibraryColumns.durationWidth + LibraryColumns.modifiedWidth, "layout: compact secondary width")
+        try check(LibraryColumns.wide.secondaryWidth == LibraryColumns.wordsWidth + LibraryColumns.durationWidth + LibraryColumns.languageWidth + LibraryColumns.typeWidth + LibraryColumns.modifiedWidth, "layout: wide secondary width")
+        try check(StudioLayout.clampedSidebarWidth(-10) == 180 && StudioLayout.clampedSidebarWidth(500) == 320, "layout: sidebar clamp")
+        try check(StudioLayout.clampedSidebarWidth(.nan) == StudioLayout.sidebarDefaultWidth && StudioLayout.clampedSidebarWidth(240.4) == 240, "layout: sidebar rounding and NaN")
+        try check(StudioLayout.contentWidth(windowWidth: 1000, sidebarWidth: 212, collapsed: false) == 782, "layout: content width at minimum window", "\(StudioLayout.contentWidth(windowWidth: 1000, sidebarWidth: 212, collapsed: false))")
+        try check(StudioLayout.contentWidth(windowWidth: 1100, sidebarWidth: 212, collapsed: false) == 882, "layout: medium library at 1100 window")
+        try check(StudioLayout.contentWidth(windowWidth: 1000, sidebarWidth: 300, collapsed: false) == 694, "layout: compact toolbar at widest sidebar")
+        try check(StudioLayout.contentWidth(windowWidth: 1000, sidebarWidth: 212, collapsed: true) == 940, "layout: collapsed sidebar widens content to wide library")
+        try check(StudioLayout.contentWidth(windowWidth: 1000, sidebarWidth: 212, collapsed: false) >= StudioLayout.libraryMediumFilterMinWidth, "layout: segmented filter fits default content width")
+        try check(StudioLayout.contentWidth(windowWidth: 1000, sidebarWidth: 300, collapsed: false) < StudioLayout.libraryMediumFilterMinWidth, "layout: filter collapses to menu below 740")
+        try check(LibraryColumns.forWidth(StudioLayout.contentWidth(windowWidth: 1000, sidebarWidth: 212, collapsed: false)) == .compact, "layout: minimum window uses compact columns")
+        try check(LibraryColumns.forWidth(StudioLayout.contentWidth(windowWidth: 1000, sidebarWidth: 212, collapsed: true)) == .wide, "layout: collapsed minimum window shows all columns")
+        try check(StudioLayout.studioInspectorMinWidth == 900 && StudioLayout.modelsInspectorMinWidth == 680, "layout: inspector breakpoints")
+
+        // --- Localisation parity and copy menu keys ---
+        let counts = L10n.shared.languageCount
+        try check(counts.en == counts.fa && counts.en >= 552, "l10n: en/fa key parity", "\(counts.en)/\(counts.fa)")
+        for kind in TranscriptCopyKind.allCases {
+            let key = kind.titleKey
+            try check(L10n.shared.has(key) && L10n.shared.string(key, .fa) != key && L10n.shared.string(key, .en) != key, "l10n: \(key) present in en and fa")
+        }
+        for key in ["copy.paragraph", "copy.paragraphAs", "copy.selected", "copy.selectedAs", "copy.transcriptAs", "copy.menu", "copy.menuHelp", "copy.exportHelp", "copy.original", "copy.none", "copy.done.text", "copy.done.timestamps", "copy.done.speakers", "copy.done.markdown", "copy.done.subtitles", "copy.done.export", "live.paused", "live.pausedNote", "settings.reduceMotionNote", "library.rowMenu", "nav.resize"] {
+            try check(L10n.shared.has(key) && L10n.shared.string(key, .fa) != key, "l10n: phase three key \(key) present")
+        }
+
+        // --- Undo snapshots through the shared UndoManager stack ---
+        let box = UndoBox(base)
+        let editedProject = p
+        box.record(editedProject, action: "Edit Transcript")
+        try check(box.value == editedProject && box.value != base, "undo: snapshot differs from base")
+        try check(box.um.canUndo && box.um.undoActionName == "Edit Transcript", "undo: action name registered", box.um.undoActionName)
+        box.um.undo()
+        try check(box.value == base, "undo: restores previous transcript snapshot")
+        try check(box.um.canRedo, "undo: redo becomes available")
+        box.um.redo()
+        try check(box.value == editedProject, "undo: redo restores edited transcript")
+        let noop = UpdateSnapshot(base, base)
+        try check(noop.shouldRecord == false && UpdateSnapshot(base, editedProject).shouldRecord == true, "undo: no-op edits are skipped")
+    }
+}
+
+/// Mirrors AppState.updateSelectedProject's snapshot decision: only register undo when the project changed.
+struct UpdateSnapshot {
+    let before: Project
+    let after: Project
+    init(_ before: Project, _ after: Project) { self.before = before; self.after = after }
+    var shouldRecord: Bool { before != after }
+}
+

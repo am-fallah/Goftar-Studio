@@ -20,7 +20,10 @@ struct RootView: View {
     var body: some View {
         let theme = Theme(scheme: effectiveScheme, accentChoice: app.settings.accent)
         HStack(spacing: 0) {
-            if !app.focusMode { SidebarView() }
+            if !app.focusMode {
+                SidebarView()
+                if !app.sidebarCollapsed { SidebarResizeHandle() }
+            }
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -39,7 +42,7 @@ struct RootView: View {
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.18), value: app.toast)
+        .animation(app.reduceMotion ? nil : .easeOut(duration: 0.18), value: app.toast)
         .sheet(isPresented: _app.projectedValue.showAbout) {
             AboutSheet().environmentObject(app).environment(\.theme, theme).environment(\.layoutDirection, app.isRTL ? .rightToLeft : .leftToRight)
         }
@@ -100,7 +103,7 @@ struct SidebarView: View {
         ("nav.manage", [.models, .settings])
     ]
 
-    private var width: CGFloat { app.sidebarCollapsed ? 60 : 212 }
+    private var width: CGFloat { app.sidebarCollapsed ? 60 : app.sidebarWidth }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -139,10 +142,8 @@ struct SidebarView: View {
         }
         .frame(width: width)
         .background(theme.sidebar)
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(theme.hairline).frame(width: 1)
-        }
-        .animation(.easeInOut(duration: 0.18), value: app.sidebarCollapsed)
+        .animation(app.reduceMotion ? nil : .easeInOut(duration: 0.18), value: app.sidebarCollapsed)
+        .accessibilityElement(children: .contain)
     }
 
     private func badge(for s: Screen) -> Int {
@@ -197,6 +198,59 @@ struct SidebarView: View {
                 .accessibilityLabel(app.sidebarCollapsed ? app.t("nav.expand") : app.t("nav.collapse"))
             }
         }
+    }
+}
+
+/// 6 pt draggable divider between the sidebar and the content. Double-click restores the default width;
+/// width is persisted in the UI state so it survives relaunch. Keyboard users adjust it via VoiceOver
+/// (accessibility increment/decrement).
+struct SidebarResizeHandle: View {
+    private var _app = SwiftUI.EnvironmentObject<AppState>()
+    private var app: AppState { _app.wrappedValue }
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    private var _dragStart = SwiftUI.State<CGFloat?>(initialValue: nil)
+    private var _hover = SwiftUI.State<Bool>(initialValue: false)
+    private var hover: Bool {
+        get { _hover.wrappedValue }
+        nonmutating set { _hover.wrappedValue = newValue }
+    }
+
+    var body: some View {
+        ZStack {
+            Rectangle().fill(theme.hairline).frame(width: 1)
+            Rectangle().fill(theme.accent.opacity(hover ? 0.55 : 0)).frame(width: 2)
+        }
+        .frame(width: 6)
+        .contentShape(Rectangle())
+        .onHover { inside in
+            hover = inside
+            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { value in
+                    if _dragStart.wrappedValue == nil { _dragStart.wrappedValue = app.sidebarWidth }
+                    let dx = app.isRTL ? -value.translation.width : value.translation.width
+                    app.setSidebarWidth((_dragStart.wrappedValue ?? app.sidebarWidth) + dx)
+                }
+                .onEnded { _ in
+                    _dragStart.wrappedValue = nil
+                    app.setSidebarWidth(app.sidebarWidth, persist: true)
+                }
+        )
+        .onTapGesture(count: 2) { app.setSidebarWidth(212, persist: true) }
+        .accessibilityElement()
+        .accessibilityLabel(app.tOr("nav.resize", "Resize sidebar", "تغییر اندازهٔ نوار کناری"))
+        .accessibilityValue(app.num(Int(app.sidebarWidth)))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: app.setSidebarWidth(app.sidebarWidth + 12, persist: true)
+            case .decrement: app.setSidebarWidth(app.sidebarWidth - 12, persist: true)
+            @unknown default: break
+            }
+        }
+        .onDisappear { if hover { NSCursor.pop() } }
     }
 }
 

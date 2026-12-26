@@ -201,6 +201,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var exportOriginal: Bool = false
     public var exportWords: Bool = false
     public var lastModel: String = "fa"
+    /// Optional so settings files written before Phase Three still decode with defaults.
+    public var inputDeviceUID: String? = nil
 
     public init() {}
 
@@ -257,6 +259,7 @@ public struct PersistedUIState: Codable, Sendable {
     public var sidebarCollapsed: Bool = false
     public var lastScreen: String = "live"
     public var selectedProjectId: String?
+    public var sidebarWidth: Double? = nil
     public init() {}
 }
 
@@ -269,4 +272,16 @@ public enum UIStateStore {
         try? AppPaths.ensure()
         if let d = try? JSONEncoder().encode(s) { try? d.write(to: persistedUIStateURL(), options: .atomic) }
     }
+}
+
+/// True when the text contains Arabic/Hebrew script characters (used to lay out live transcript
+/// paragraphs by their content direction even when the interface language is English).
+public func containsRightToLeftCharacters(_ text: String) -> Bool {
+    for scalar in text.unicodeScalars {
+        switch scalar.value {
+        case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF: return true
+        default: continue
+        }
+    }
+    return false
 }

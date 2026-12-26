@@ -104,11 +104,19 @@ struct AppCommands: Commands {
             Button("Settings…") { app.go(.settings) }
                 .keyboardShortcut(",", modifiers: .command)
         }
+        CommandGroup(replacing: .undoRedo) {
+            Button(app.tOr("studio.undo", "Undo", "واگرد")) { app.undoTranscript() }
+                .keyboardShortcut("z", modifiers: .command)
+            Button(app.tOr("studio.redo", "Redo", "ازنو")) { app.redoTranscript() }
+                .keyboardShortcut("z", modifiers: [.command, .shift])
+        }
         CommandGroup(replacing: .newItem) {
             Button("New Recording") { app.go(.live); app.beginNewLiveRecording() }
                 .keyboardShortcut("n", modifiers: .command)
             Button("Import Audio or Video…") { app.importPanel() }
                 .keyboardShortcut("o", modifiers: .command)
+            Button(app.tOr("library.importBackup", "Import Transcript Backup…", "ورود پشتیبان متن…")) { app.importBackupPanel() }
+                .keyboardShortcut("o", modifiers: [.command, .shift])
             Divider()
             Button("New Transcript") { app.newEmptyTranscript() }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
@@ -118,9 +126,13 @@ struct AppCommands: Commands {
             Button("Export Transcript…") { app.exportSelected() }
                 .keyboardShortcut("e", modifiers: .command)
                 .disabled(app.selectedProject == nil)
-            Button("Copy Transcript") { app.copySelectedExport() }
-                .keyboardShortcut("c", modifiers: [.command, .shift])
+            Button(app.tOr("library.backupExport", "Export Transcript Backup…", "خروجی پشتیبان متن…")) { app.exportBackupPanel() }
                 .disabled(app.selectedProject == nil)
+            Divider()
+            Menu(app.tOr("copy.transcriptAs", "Copy Transcript As", "رونوشت متن به‌صورت")) {
+                transcriptCopyCommands
+            }
+            .disabled(app.selectedProject == nil)
         }
         CommandGroup(after: .pasteboard) {
             Divider()
@@ -161,6 +173,37 @@ struct AppCommands: Commands {
             Button("TinyASR model source on Hugging Face") { NSWorkspace.shared.open(URL(string: "https://huggingface.co/\(AppInfo.hfRepo)")!) }
             Divider()
             Button("View Licences and Source Offer") { app.showLicences = true }
+        }
+    }
+
+    /// Menu-bar copy profiles. ⌘C remains the standard selection copy; these shortcuts only target whole
+    /// transcripts and use non-conflicting modifier combinations (⇧⌘C, ⌥⌘C, ⌥⇧⌘C, ⇧⌘T, ⇧⌘S, ⇧⌘M, ⌥⌘S/V/B).
+    @ViewBuilder private var transcriptCopyCommands: some View {
+        Button(app.t(TranscriptCopyKind.cleanText.titleKey)) { _ = app.copyTranscript(kind: .cleanText) }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+        Button(app.t(TranscriptCopyKind.paragraphs.titleKey)) { _ = app.copyTranscript(kind: .paragraphs) }
+            .keyboardShortcut("c", modifiers: [.command, .option])
+        Button(app.t(TranscriptCopyKind.continuous.titleKey)) { _ = app.copyTranscript(kind: .continuous) }
+            .keyboardShortcut("c", modifiers: [.command, .option, .shift])
+        Divider()
+        Button(app.t(TranscriptCopyKind.timestamps.titleKey)) { _ = app.copyTranscript(kind: .timestamps) }
+            .keyboardShortcut("t", modifiers: [.command, .shift])
+        Button(app.t(TranscriptCopyKind.speakers.titleKey)) { _ = app.copyTranscript(kind: .speakers) }
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .disabled(!(app.selectedProject.map { TranscriptClipboard.hasSpeakers($0) } ?? false))
+        Divider()
+        Button(app.t(TranscriptCopyKind.markdown.titleKey)) { _ = app.copyTranscript(kind: .markdown) }
+            .keyboardShortcut("m", modifiers: [.command, .shift])
+        Divider()
+        Button(app.t(TranscriptCopyKind.srt.titleKey)) { _ = app.copyTranscript(kind: .srt) }
+            .keyboardShortcut("s", modifiers: [.command, .option])
+        Button(app.t(TranscriptCopyKind.vtt.titleKey)) { _ = app.copyTranscript(kind: .vtt) }
+            .keyboardShortcut("v", modifiers: [.command, .option])
+        Button(app.t(TranscriptCopyKind.sbv.titleKey)) { _ = app.copyTranscript(kind: .sbv) }
+            .keyboardShortcut("b", modifiers: [.command, .option])
+        if app.selectedSegmentIDs.count > 1 {
+            Divider()
+            Button(app.t("copy.selected", ["n": app.num(app.selectedSegmentIDs.count)])) { _ = app.copySelectedSegments(kind: .cleanText) }
         }
     }
 }
