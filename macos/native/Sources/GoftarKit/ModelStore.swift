@@ -203,7 +203,6 @@ public final class ModelStore: @unchecked Sendable {
     public static let shared = ModelStore()
     public static let maxTZFVersion = 7
     private let fm = FileManager.default
-    private let io = DispatchQueue(label: "goftar.modelstore")
 
     public init() {}
 
@@ -233,7 +232,7 @@ public final class ModelStore: @unchecked Sendable {
     // MARK: Provisioning
 
     /// Decompresses helper assets (Silero VAD, TinyPAR, TinyLID) and the bundled language packs on first launch.
-    /// Existing verified files are not touched. Returns installed pack ids.
+    /// Existing recorded packs are left in place. Returns installed pack IDs.
     @discardableResult
     public func provisionBundledIfNeeded(progress: ModelStoreProgress? = nil) throws -> [String] {
         try AppPaths.ensure()
@@ -243,13 +242,20 @@ public final class ModelStore: @unchecked Sendable {
         try provisionHelper("tinylid.bin", progress: progress)
         var installed: [String] = []
         for id in ["fa", "en-ru-uk"] {
-            if let meta = readMeta(id), fm.fileExists(atPath: AppPaths.modelPath(id).path), meta.catalogVerified {
+            // A newer manual download or an imported pack may have a different
+            // checksum from the bundle. First launch must never downgrade it.
+            if let meta = readMeta(id), meta.id == id, fm.fileExists(atPath: AppPaths.modelPath(id).path) {
                 installed.append(id)
                 continue
+            }
+            if fm.fileExists(atPath: AppPaths.modelPath(id).path) {
+                throw ModelStoreError.incompatible("missing metadata for \(id). Import the existing file to verify it.")
             }
             if let url = bundledGzURL("\(id).tzf.gz") {
                 try installFromGzip(id: id, gzURL: url, source: .bundled, gzSha: nil, gzBytes: nil, upstreamRevision: Catalog.shared.pinnedRevision, progress: progress)
                 installed.append(id)
+            } else {
+                throw ModelStoreError.sourceNotFound("\(id).tzf.gz")
             }
         }
         return installed
@@ -263,8 +269,8 @@ public final class ModelStore: @unchecked Sendable {
             if fm.fileExists(atPath: dest.path) { return }
             throw ModelStoreError.sourceNotFound(name)
         }
-        let staged = AppPaths.stagingDir.appendingPathComponent("\(name).part")
-        try? fm.removeItem(at: staged)
+        let staged = AppPaths.stagingDir.appendingPathComponent("\(name).\(UUID().uuidString).part")
+        defer { try? fm.removeItem(at: staged) }
         progress?.report(.decompressing, 0.3, name)
         let rc = gz.path.withCString { s in staged.path.withCString { d in goftar_gunzip_file(s, d) } }
         guard rc == 0 else { throw ModelStoreError.incompatible("could not decompress \(asset.gzFile)") }
@@ -273,8 +279,9 @@ public final class ModelStore: @unchecked Sendable {
             try? fm.removeItem(at: staged)
             throw ModelStoreError.hashMismatch(expected: asset.rawSha256, actual: actual)
         }
-        try? fm.removeItem(at: dest)
-        try fm.moveItem(at: staged, to: dest)
+        guard rename(staged.path, dest.path) == 0 else {
+            throw ModelStoreError.loadFailed(String(cString: strerror(errno)))
+        }
     }
 
     // MARK: Reading state
@@ -307,14 +314,14 @@ public final class ModelStore: @unchecked Sendable {
             guard fm.fileExists(atPath: path.path), let meta = readMeta(m.id) else { continue }
             let backupFile = AppPaths.backupPath(m.id)
             let size = (try? fm.attributesOfItem(atPath: path.path)[.size] as? NSNumber)?.int64Value ?? 0
-            out.append(InstalledModel(id: m.id, meta: meta, hasBackup: fm.fileExists(atPath: backupFile.path), backupMeta: backupMeta(m.id), fileBytes: size))
+            out.append(InstalledModel(id: m.id, meta: meta, hasBackup: fm.fileExists(atPath: backupFile.path) && backupMeta(m.id)?.id == m.id, backupMeta: backupMeta(m.id), fileBytes: size))
         }
         return out
     }
 
     public func installedModel(_ id: String) -> InstalledModel? {
         guard fm.fileExists(atPath: AppPaths.modelPath(id).path), let meta = readMeta(id) else { return nil }
-        return InstalledModel(id: id, meta: meta, hasBackup: fm.fileExists(atPath: AppPaths.backupPath(id).path), backupMeta: backupMeta(id), fileBytes: (try? fm.attributesOfItem(atPath: AppPaths.modelPath(id).path)[.size] as? NSNumber)?.int64Value ?? 0)
+        return InstalledModel(id: id, meta: meta, hasBackup: fm.fileExists(atPath: AppPaths.backupPath(id).path) && backupMeta(id)?.id == id, backupMeta: backupMeta(id), fileBytes: (try? fm.attributesOfItem(atPath: AppPaths.modelPath(id).path)[.size] as? NSNumber)?.int64Value ?? 0)
     }
 
     public func helpersReady() -> Bool {
@@ -367,19 +374,14 @@ public final class ModelStore: @unchecked Sendable {
         guard rc == 0 else { throw ModelStoreError.incompatible("the gzip file could not be decompressed") }
         let gzHash = gzSha ?? (try? Hashing.sha256(fileAt: gzURL))
         let gzSize = gzBytes ?? ((try? fm.attributesOfItem(atPath: gzURL.path)[.size] as? Int) ?? nil)
-        do {
-            return try activateStaged(id: id, staged: staged, source: source, upstreamRevision: upstreamRevision, upstreamGzSha256: gzHash, upstreamGzBytes: gzSize, progress: progress)
-        } catch {
-            try? fm.removeItem(at: staged)
-            throw error
-        }
+        return try activateStaged(id: id, staged: staged, source: source, upstreamRevision: upstreamRevision, upstreamGzSha256: gzHash, upstreamGzBytes: gzSize, progress: progress)
     }
 
     /// Imports a local `.tzf` (or `.tzf.gz`) file for a known catalogue pack.
     @discardableResult
     public func importLocal(id: String, fileURL: URL, progress: ModelStoreProgress? = nil) throws -> ModelMeta {
         try AppPaths.ensure()
-        guard let catalog = Catalog.shared.model(id) else { throw ModelStoreError.unknownPack(id) }
+        guard Catalog.shared.model(id) != nil else { throw ModelStoreError.unknownPack(id) }
         let scoped = fileURL.startAccessingSecurityScopedResource()
         defer { if scoped { fileURL.stopAccessingSecurityScopedResource() } }
         var isDir: ObjCBool = false
@@ -389,24 +391,10 @@ public final class ModelStore: @unchecked Sendable {
             return try installFromGzip(id: id, gzURL: fileURL, source: .imported, gzSha: nil, gzBytes: nil, upstreamRevision: nil, progress: progress)
         }
         let staged = AppPaths.stagingDir.appendingPathComponent("\(id).\(UUID().uuidString).part")
-        try fm.copyItem(at: fileURL, to: staged)
-        do {
-            let meta = try activateStaged(id: id, staged: staged, source: .imported, upstreamRevision: nil, upstreamGzSha256: nil, upstreamGzBytes: nil, progress: progress)
-            // A local file with the pinned checksum is equivalent to the bundled pack for update comparisons.
-            if meta.sha256 == catalog.sha256 {
-                var m = meta
-                m.catalogVerified = true
-                m.upstreamRevision = Catalog.shared.pinnedRevision
-                m.upstreamGzSha256 = catalog.upstreamGzSha256
-                m.upstreamGzBytes = catalog.upstreamGzBytes
-                try writeMeta(m)
-                return m
-            }
-            return meta
-        } catch {
-            try? fm.removeItem(at: staged)
-            throw error
-        }
+        defer { try? fm.removeItem(at: staged) }
+        try fm.copyItem(at: fileURL.resolvingSymlinksInPath(), to: staged)
+        return try activateStaged(id: id, staged: staged, source: .imported, upstreamRevision: nil,
+                                  upstreamGzSha256: nil, upstreamGzBytes: nil, progress: progress)
     }
 
     /// Validates a staged raw TZF, backs up the previous copy, activates atomically and records fresh metadata.
@@ -421,6 +409,12 @@ public final class ModelStore: @unchecked Sendable {
             throw ModelStoreError.incompatible("TZF container version \(tzf) is not supported by TinyASR API \(tinyASRLibraryVersion())")
         }
         let catalogVerified = raw == catalog.sha256
+        if !catalogVerified && source == .bundled {
+            throw ModelStoreError.hashMismatch(expected: catalog.sha256, actual: raw)
+        }
+        if !catalogVerified, let actual = Catalog.shared.models.first(where: { $0.sha256 == raw }) {
+            throw ModelStoreError.incompatible("this pack contains \(actual.nameEn), not \(catalog.nameEn).")
+        }
         // Runtime compatibility validation: the pinned C library must actually load the pack with the bundled VAD.
         progress?.report(.validating, 0.75, "TinyASR")
         do {
@@ -432,21 +426,48 @@ public final class ModelStore: @unchecked Sendable {
 
         progress?.report(.activating, 0.9, id)
         let dest = AppPaths.modelPath(id)
-        if fm.fileExists(atPath: dest.path) {
-            let bkp = AppPaths.backupPath(id)
-            try? fm.removeItem(at: bkp)
-            try fm.copyItem(at: dest, to: bkp)
-            if let old = readMeta(id) { try? encodeMeta(old).write(to: AppPaths.backupMetaPath(id), options: .atomic) }
+        // Keep the last usable backup if the current file failed verification.
+        if let old = readMeta(id), old.id == id, fm.fileExists(atPath: dest.path), try verify(id).ok {
+            let backup = AppPaths.stagingDir.appendingPathComponent(UUID().uuidString)
+            defer { try? fm.removeItem(at: backup) }
+            try fm.copyItem(at: dest, to: backup)
+            try replace(backup, at: AppPaths.backupPath(id), record: old, sidecar: AppPaths.backupMetaPath(id))
         }
-        // rename(2) within the same filesystem is atomic and replaces the destination.
-        let rc = rename(staged.path, dest.path)
-        guard rc == 0 else {
-            throw ModelStoreError.loadFailed("could not move the staged pack into place (\(String(cString: strerror(errno)!)))")
-        }
-        let meta = ModelMeta(id: id, file: catalog.file, sha256: raw, rawBytes: size, tzfVersion: tzf, source: source, upstreamRevision: upstreamRevision, upstreamGzSha256: upstreamGzSha256, upstreamGzBytes: upstreamGzBytes, catalogVerified: catalogVerified)
-        try writeMeta(meta)
+        let pinned = source == .imported && catalogVerified
+        let meta = ModelMeta(id: id, file: catalog.file, sha256: raw, rawBytes: size, tzfVersion: tzf,
+                             source: source, upstreamRevision: pinned ? Catalog.shared.pinnedRevision : upstreamRevision,
+                             upstreamGzSha256: pinned ? catalog.upstreamGzSha256 : upstreamGzSha256,
+                             upstreamGzBytes: pinned ? catalog.upstreamGzBytes : upstreamGzBytes, catalogVerified: catalogVerified)
+        try replace(staged, at: dest, record: meta, sidecar: AppPaths.modelMetaPath(id))
         progress?.report(.done, 1.0, id)
         return meta
+    }
+
+    /// Keep a link to the original until the corresponding JSON has also
+    /// committed. A failed sidecar write must not leave the new model active.
+    private func replace(_ staged: URL, at destination: URL, record: ModelMeta, sidecar: URL) throws {
+        let bytes = try encodeMeta(record)
+        let previous = AppPaths.stagingDir.appendingPathComponent(UUID().uuidString)
+        let restoring = fm.fileExists(atPath: destination.path)
+        if restoring { try fm.linkItem(at: destination, to: previous) }
+        guard rename(staged.path, destination.path) == 0 else {
+            let reason = String(cString: strerror(errno))
+            try? fm.removeItem(at: previous)
+            throw ModelStoreError.loadFailed(reason)
+        }
+        do {
+            try bytes.write(to: sidecar, options: .atomic)
+            if restoring { try? fm.removeItem(at: previous) }
+        } catch {
+            if restoring {
+                guard rename(previous.path, destination.path) == 0 else {
+                    throw ModelStoreError.loadFailed("could not restore the previous file at \(previous.path)")
+                }
+            } else {
+                try fm.removeItem(at: destination)
+            }
+            throw error
+        }
     }
 
     private func encodeMeta(_ meta: ModelMeta) throws -> Data {
@@ -459,28 +480,28 @@ public final class ModelStore: @unchecked Sendable {
     /// Restores the previous working copy saved by the last activation.
     @discardableResult
     public func rollback(_ id: String) throws -> ModelMeta {
+        guard Catalog.shared.model(id) != nil else { throw ModelStoreError.unknownPack(id) }
         let bkp = AppPaths.backupPath(id)
-        guard fm.fileExists(atPath: bkp.path), let old = backupMeta(id) else { throw ModelStoreError.missingBackup(id) }
-        let dest = AppPaths.modelPath(id)
-        let currentSide = AppPaths.stagingDir.appendingPathComponent("\(id).rolled-back.\(UUID().uuidString)")
-        if fm.fileExists(atPath: dest.path) { try fm.moveItem(at: dest, to: currentSide) }
-        do {
-            try fm.moveItem(at: bkp, to: dest)
-            try writeMeta(old)
-            try? fm.removeItem(at: AppPaths.backupMetaPath(id))
-            try? fm.removeItem(at: currentSide)
-            return old
-        } catch {
-            if fm.fileExists(atPath: currentSide.path), !fm.fileExists(atPath: dest.path) { try? fm.moveItem(at: currentSide, to: dest) }
-            throw error
+        guard fm.fileExists(atPath: bkp.path), let old = backupMeta(id), old.id == id else {
+            throw ModelStoreError.missingBackup(id)
         }
+        let staged = AppPaths.stagingDir.appendingPathComponent(UUID().uuidString)
+        defer { try? fm.removeItem(at: staged) }
+        try fm.copyItem(at: bkp, to: staged)
+        let digest = try Hashing.sha256(fileAt: staged)
+        guard digest == old.sha256 else { throw ModelStoreError.hashMismatch(expected: old.sha256, actual: digest) }
+        try replace(staged, at: AppPaths.modelPath(id), record: old, sidecar: AppPaths.modelMetaPath(id))
+        try? fm.removeItem(at: bkp)
+        try? fm.removeItem(at: AppPaths.backupMetaPath(id))
+        return old
     }
 
     public func remove(_ id: String) throws {
-        try? fm.removeItem(at: AppPaths.modelPath(id))
-        try? fm.removeItem(at: AppPaths.modelMetaPath(id))
-        try? fm.removeItem(at: AppPaths.backupPath(id))
-        try? fm.removeItem(at: AppPaths.backupMetaPath(id))
+        guard Catalog.shared.model(id) != nil else { throw ModelStoreError.unknownPack(id) }
+        for file in [AppPaths.modelPath(id), AppPaths.modelMetaPath(id), AppPaths.backupPath(id), AppPaths.backupMetaPath(id)]
+        where fm.fileExists(atPath: file.path) {
+            try fm.removeItem(at: file)
+        }
     }
 
     // MARK: Manual upstream updates
@@ -606,15 +627,11 @@ public final class ModelStore: @unchecked Sendable {
         let gzSize = Int((try fm.attributesOfItem(atPath: gzTemp.path)[.size] as? NSNumber)?.int64Value ?? 0)
         guard gzSize == pack.gzBytes else { throw ModelStoreError.hashMismatch(expected: "\(pack.gzBytes) bytes", actual: "\(gzSize) bytes") }
         let staged = AppPaths.stagingDir.appendingPathComponent("\(id).\(UUID().uuidString).part")
+        defer { try? fm.removeItem(at: staged) }
         progress?.report(.decompressing, 0.52, "\(catalog.file)")
         let rc = gzTemp.path.withCString { s in staged.path.withCString { d in goftar_gunzip_file(s, d) } }
         guard rc == 0 else { throw ModelStoreError.incompatible("the downloaded gzip file could not be decompressed") }
-        do {
-            return try activateStaged(id: id, staged: staged, source: .downloaded, upstreamRevision: cache.release.revision, upstreamGzSha256: pack.gzSha256, upstreamGzBytes: pack.gzBytes, progress: progress)
-        } catch {
-            try? fm.removeItem(at: staged)
-            throw error
-        }
+        return try activateStaged(id: id, staged: staged, source: .downloaded, upstreamRevision: cache.release.revision, upstreamGzSha256: pack.gzSha256, upstreamGzBytes: pack.gzBytes, progress: progress)
     }
 }
 

@@ -180,6 +180,43 @@ enum SelfTest {
         try check(imported.sha256 == metaBefore && imported.catalogVerified, "local import verified against catalogue", String(imported.sha256.prefix(16)))
         try check(store.installedModel("fa")?.hasBackup == true, "previous working copy backed up")
         try check((try store.verify("fa")).ok, "imported copy verifies")
+        // Simulate the metadata of a newer pack, without contacting upstream.
+        var futureMeta = imported
+        futureMeta.catalogVerified = false
+        futureMeta.source = .downloaded
+        futureMeta.upstreamRevision = "newer-manual-update"
+        try store.writeMeta(futureMeta)
+        try store.provisionBundledIfNeeded()
+        try check(store.readMeta("fa")?.upstreamRevision == futureMeta.upstreamRevision,
+                  "first-launch provisioning preserves a manually updated pack")
+        try store.writeMeta(imported)
+        let backupPath = AppPaths.backupPath("fa")
+        let fm = FileManager.default
+        try Data("damaged backup".utf8).write(to: backupPath, options: .atomic)
+        var refused = false
+        do { _ = try store.rollback("fa") } catch ModelStoreError.hashMismatch { refused = true }
+        try check(refused && (try store.verify("fa")).ok && store.readMeta("fa")?.source == .imported,
+                  "rollback rejects a damaged backup before replacing the current pack")
+        try fm.removeItem(at: backupPath)
+        try fm.copyItem(at: tmp, to: backupPath)
+
+        // Exercise a failed metadata write in this isolated test directory.
+        let record = AppPaths.modelMetaPath("fa")
+        let savedRecord = try Data(contentsOf: record)
+        let fileID = try fm.attributesOfItem(atPath: src.path)[.systemFileNumber] as? NSNumber
+        try fm.removeItem(at: record)
+        try fm.createDirectory(at: record, withIntermediateDirectories: false)
+        refused = false
+        do { _ = try store.rollback("fa") } catch { refused = true }
+        let restoredID = try fm.attributesOfItem(atPath: src.path)[.systemFileNumber] as? NSNumber
+        try fm.removeItem(at: record)
+        try savedRecord.write(to: record, options: .atomic)
+        try check(refused && fileID != nil && fileID == restoredID && store.installedModel("fa")?.hasBackup == true,
+                  "failed sidecar write restores the previous file and retains the backup")
+        refused = false
+        do { _ = try store.importLocal(id: "fa", fileURL: AppPaths.modelPath("en-ru-uk")) }
+        catch ModelStoreError.incompatible { refused = true }
+        try check(refused && store.readMeta("fa")?.sha256 == metaBefore, "wrong catalogue language refused before activation")
         let rolled = try store.rollback("fa")
         try check(rolled.sha256 == metaBefore && store.installedModel("fa")?.hasBackup == false, "rollback restores previous version", String(rolled.sha256.prefix(16)))
         try check((try store.verify("fa")).ok, "restored copy verifies after rollback")
