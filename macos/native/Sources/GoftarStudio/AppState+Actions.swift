@@ -128,7 +128,7 @@ extension AppState {
 }
 
 extension AppState {
-    /// Human readable language label such as "فارسی v2" or "English · en".
+    /// Projects record the language and pack ID, not a model release number.
     func languageLabel(_ info: LanguageInfo, modelId: String) -> String {
         let code = (info.asr ?? info.detected ?? "").lowercased()
         if code.isEmpty { return t("live.auto") }
@@ -137,14 +137,7 @@ extension AppState {
         if let lang = catalog.models.flatMap({ $0.langs }).first(where: { $0.code.lowercased() == code }) {
             name = settings.uiLanguage == .fa ? lang.native : lang.en
         }
-        let model = catalog.model(modelId)
-        let version: String = {
-            if let note = model?.note, note.lowercased().contains("v2") { return "v2" }
-            if modelId == "fa" || modelId == "en-ru-uk" { return "v2" }
-            return modelId
-        }()
-        let label = name ?? code.uppercased()
-        return version.isEmpty ? label : "\(label) · \(version)"
+        return name ?? code.uppercased()
     }
 
     func editedSegmentCount(_ p: Project) -> Int {

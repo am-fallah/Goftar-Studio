@@ -175,18 +175,31 @@ private struct JobCard: View {
 
     private func trackLabel(_ s: AudioStreamInfo) -> String {
         var parts = ["\(app.t("media.trackN")) \(app.num(s.audioIndex))"]
-        if let t = s.title, !t.isEmpty { parts.append(t) }
-        if let l = s.language, !l.isEmpty, l != "und" { parts.append(Locale(identifier: app.settings.uiLanguage.localeIdentifier).localizedString(forLanguageCode: l) ?? l) }
+        let language = trackLanguage(s)
+        if let t = s.title, !t.isEmpty, t != language { parts.append(t) }
+        if let language { parts.append(language) }
         parts.append(s.codec.uppercased()); parts.append(app.t("media.channels", ["n": app.num(s.channels)]))
         return parts.joined(separator: " · ")
+    }
+
+    private func trackLanguage(_ stream: AudioStreamInfo) -> String? {
+        guard let code = stream.language, !code.isEmpty, code != "und" else { return nil }
+        return Locale(identifier: app.settings.uiLanguage.localeIdentifier).localizedString(forLanguageCode: code) ?? code
+    }
+
+    private var selectedTrack: String {
+        guard let stream = job.streams.first(where: { $0.id == job.selectedStreamID }) else { return app.t("media.track") }
+        var label = app.t("media.trackN") + " " + app.num(stream.audioIndex)
+        if let language = trackLanguage(stream) { label += " · " + language }
+        return label
     }
 
     private func copyDetails() {
         var lines = ["\(app.t("app.name")) \(AppInfo.version)", "\(app.t("media.title")): \(job.name)", "Status: \(job.status.rawValue)", "Container: \(job.container)"]
         if let d = job.duration { lines.append("Duration: \(formatClock(d, hours: true))") }
-        if let e = job.error { lines.append("Error: \(e)") }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
+        if let e = job.displayError { lines.append("Error: \(e)") }
+        app.transcriptPasteboard.clearContents()
+        app.transcriptPasteboard.setString(lines.joined(separator: "\n"), forType: .string)
         app.showToast(app.t("common.copied"))
     }
 
@@ -214,11 +227,11 @@ private struct JobCard: View {
                 }
                 if job.size > 0 {
                     dot
-                    Text(app.num(formatSizeMB(job.size)))
+                    Text(app.num(job.size < 1_000 ? "\(job.size) B" : job.size < 1_000_000 ? String(format: "%.0f KB", Double(job.size) / 1000) : formatSizeMB(job.size)))
                 }
                 if job.words > 0 {
                     dot
-                    Text("\(app.num(job.words)) \(app.t("common.words"))")
+                    Text(app.t(job.words == 1 ? "live.oneWord" : "live.wordCount", ["n": app.num(job.words)]))
                 }
                 if job.streams.count > 1 {
                     if let s = job.streams.first(where: { $0.id == job.selectedStreamID }), job.status != .choosing {
@@ -252,7 +265,8 @@ private struct JobCard: View {
 
     private func languageName(_ code: String) -> String {
         if let l = Catalog.shared.models.flatMap({ $0.langs }).first(where: { $0.code == code }) {
-            return app.settings.uiLanguage == .fa ? l.native : l.en
+            if app.isRTL { return Locale(identifier: "fa_IR").localizedString(forLanguageCode: l.code) ?? l.native }
+            return l.en
         }
         return code
     }
@@ -292,13 +306,13 @@ private struct JobCard: View {
         case .failed:
             HStack(spacing: 5) {
                 CarbonIcon(name: "exclamationmark.triangle", size: 11.5).foregroundStyle(theme.red)
-                Text(job.error ?? app.t("media.failed")).font(app.font(12)).foregroundStyle(theme.red).lineLimit(2)
+                Text(job.displayError ?? app.t("media.failed")).font(app.font(12)).foregroundStyle(theme.red).lineLimit(2)
             }
             .padding(.top, 1)
         case .cancelled:
             HStack(spacing: 5) {
                 CarbonIcon(name: "info.circle", size: 11.5).foregroundStyle(theme.amber)
-                Text(job.detail.isEmpty ? app.t("media.cancelled") : job.detail).font(app.font(12)).foregroundStyle(theme.text2)
+                Text(app.t("media.cancelled")).font(app.font(12)).foregroundStyle(theme.text2)
             }
             .padding(.top, 1)
         }
@@ -309,15 +323,13 @@ private struct JobCard: View {
             switch job.status {
             case .queued, .choosing:
                 if job.status == .choosing {
-                    Menu {
-                        ForEach(job.streams) { s in
-                            Button { app.setJobStream(job.id, stream: s) } label: { Text(trackLabel(s) + (job.selectedStreamID == s.id ? " ✓" : "")) }.disabled(!s.decodable)
+                    InputMenu(icon: "waveform", label: app.t("media.track"), value: selectedTrack, limit: 134) {
+                        ForEach(job.streams) { stream in
+                            Button { app.setJobStream(job.id, stream: stream) } label: {
+                                Text(trackLabel(stream) + (job.selectedStreamID == stream.id ? " ✓" : ""))
+                            }.disabled(!stream.decodable)
                         }
-                    } label: {
-                        HStack(spacing: 5) { CarbonIcon(name: "slider.horizontal.3", size: 11); Text(app.t("media.trackN") + " " + app.num(job.streams.first { $0.id == job.selectedStreamID }?.audioIndex ?? 1)).font(app.font(12)) }
                     }
-                    .menuStyle(.borderlessButton).fixedSize()
-                    .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
                     Button(app.t("media.transcribe")) { app.confirmTrack(job.id) }
                         .buttonStyle(CarbonButtonStyle(variant: .primary, compact: true))
                         .disabled(!job.streams.contains { $0.id == job.selectedStreamID && $0.decodable })

@@ -60,6 +60,8 @@ struct MediaJob: Identifiable {
     var eta: Double = 0
     var detail: String = ""
     var error: String? = nil
+    var audioError: AudioError?
+    var displayError: String? { audioError?.errorDescription ?? error }
     var projectID: String? = nil
     var words: Int = 0
     var streams: [AudioStreamInfo] = []
@@ -917,7 +919,7 @@ final class AppState: ObservableObject {
         let url = job.url
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        updateJob(id) { $0.status = .decoding; $0.progress = 0.03; $0.error = nil; $0.detail = self.t("media.decoding") }
+        updateJob(id) { $0.status = .decoding; $0.progress = 0.03; $0.error = nil; $0.audioError = nil; $0.detail = self.t("media.decoding") }
         let token = CancelToken()
         decodeToken = token
         defer { decodeToken = nil }
@@ -1028,7 +1030,11 @@ final class AppState: ObservableObject {
         } catch {
             guard !token.isCancelled else { return }
             updateJob(id) { j in
-                if j.status != .cancelled { j.status = .failed; j.error = error.localizedDescription }
+                if j.status != .cancelled {
+                    j.status = .failed
+                    j.error = error.localizedDescription
+                    j.audioError = error as? AudioError
+                }
             }
         }
     }
@@ -1047,7 +1053,22 @@ final class AppState: ObservableObject {
     func retryJob(_ id: UUID) {
         updateJob(id) { j in
             guard j.status == .failed || j.status == .cancelled else { return }
-            j.status = .queued; j.selectedStreamID = nil; j.progress = 0; j.error = nil; j.projectID = nil; j.words = 0; j.eta = 0; j.rtf = 0; j.detail = ""
+            // The input may have been replaced or repaired since a failed attempt.
+            let attributes = try? FileManager.default.attributesOfItem(atPath: j.url.path)
+            j.size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+            j.streams = []
+            j.duration = nil
+            j.usedFFmpeg = false
+            j.status = .queued
+            j.selectedStreamID = nil
+            j.progress = 0
+            j.error = nil
+            j.audioError = nil
+            j.projectID = nil
+            j.words = 0
+            j.eta = 0
+            j.rtf = 0
+            j.detail = ""
         }
         startQueueIfNeeded()
     }

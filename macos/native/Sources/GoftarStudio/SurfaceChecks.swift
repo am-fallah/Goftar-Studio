@@ -67,7 +67,8 @@ extension PhaseFourChecks {
     }
 
     func surfaces() async throws {
-        try await models()
+        try await emptyWorkspaces()
+        try await mediaAndLibrary()
     }
 }
 #endif
