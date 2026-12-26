@@ -73,6 +73,11 @@ public enum ResourceLoader {
             candidates.append(r.appendingPathComponent(name + (ext.map { ".\($0)" } ?? "")))
             candidates.append(r.appendingPathComponent("Resources/" + name + (ext.map { ".\($0)" } ?? "")))
         }
+        // The generated Bundle.module accessor can fall back to the build machine
+        // or trap when its SwiftPM directory is absent on a standalone Mac.
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            return candidates.first { fm.fileExists(atPath: $0.path) }
+        }
         #if SWIFT_PACKAGE
         if let r = Bundle.module.resourceURL {
             candidates.append(r.appendingPathComponent(name + (ext.map { ".\($0)" } ?? "")))

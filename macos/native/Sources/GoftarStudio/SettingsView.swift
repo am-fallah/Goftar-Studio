@@ -486,6 +486,7 @@ struct AboutContent: View {
                     Text(app.t("settings.credits")).font(app.font(11, .semibold)).foregroundStyle(theme.text3)
                     Text(app.t("settings.creditsBody")).font(app.font(12)).foregroundStyle(theme.text2).fixedSize(horizontal: false, vertical: true)
                     CreditRow(name: app.t("settings.engineLicence"), licence: "GPL-3.0-or-later")
+                    CreditRow(name: "FFmpeg 9.1", licence: "LGPL-2.1-or-later")
                     CreditRow(name: app.t("settings.mitLicence"), licence: "MIT")
                     CreditRow(name: app.t("settings.fontLicence"), licence: "OFL-1.1")
                     HStack(spacing: 12) {

@@ -1,0 +1,22 @@
+Goftar Studio for Mac 1.0.0 • Local media reader
+
+GoftarMedia uses FFmpeg 9.1, copyright the FFmpeg developers, under
+the GNU Lesser General Public License, version 2.1 or later.
+https://ffmpeg.org/
+https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+SHA-256 1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+
+The helper links libavformat, libavcodec, libavutil and libswresample.
+The FFmpeg sources are unmodified. No GPL-only or nonfree FFmpeg
+configuration options are enabled. FFmpeg is provided without warranty.
+See FFmpeg-LGPL-2.1.txt for the license text and the corresponding source
+archive for individual files, authors, exceptions and notices.
+
+The reader entry point is available under LGPL-2.1-or-later as well.
+The development project includes the exact release tarball, signature
+and key in ThirdParty/FFmpeg, native/Media/GoftarMedia.m, and the complete
+build and relink recipes in scripts/phase4/build-media.sh and link-media.sh.
+These accompany this private development candidate separately from runtime
+resources. The Goftar Studio application retains its GPL-3.0-or-later license.
+The older web implementation described in the original NOTICE has separate
+web-only components. Its WebAssembly media engine is not in the Mac app.

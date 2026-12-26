@@ -10,6 +10,15 @@ SRC_RES="$NATIVE/Sources/GoftarKit/Resources"
 APP="$ROOT/build/Goftar Studio.app"
 CONFIG="${GOFTAR_BUILD_CONFIG:-release}"
 
+echo "==> Preparing the local media reader"
+MEDIA="$ROOT/build/media-libraries"
+RECIPE="$(shasum -a 256 < "$ROOT/scripts/phase4/build-media.sh")"
+if [ ! -x "$MEDIA/GoftarMedia" ] || [ ! -f "$MEDIA/.goftar-build" ] || [ "$(cat "$MEDIA/.goftar-build")" != "$RECIPE" ]; then
+  "$ROOT/scripts/phase4/build-media.sh"
+else
+  "$ROOT/scripts/phase4/link-media.sh"
+fi
+
 echo "==> Building GoftarStudio ($CONFIG)"
 cd "$NATIVE"
 swift build -c "$CONFIG" --product GoftarStudio
@@ -21,8 +30,12 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Fonts" "$APP/Contents/Resources/legal" "$APP/Contents/Resources/Models"
 cp "$BIN" "$APP/Contents/MacOS/GoftarStudio"
 
-# SwiftPM resource bundle (required by Bundle.module) and direct copies for ResourceLoader
-cp -R "$NATIVE/.build/$CONFIG/GoftarStudio_GoftarKit.bundle" "$APP/Contents/Resources/"
+# Sign nested code before the outer bundle. No CLI, library directory or PATH lookup.
+mkdir -p "$APP/Contents/Helpers"
+cp "$MEDIA/GoftarMedia" "$APP/Contents/Helpers/"
+codesign --verify --strict "$APP/Contents/Helpers/GoftarMedia"
+
+# The assembled app reads only its main bundle. SwiftPM resources remain for the CLI.
 cp "$SRC_RES/Localizable.json" "$APP/Contents/Resources/Localizable.json"
 cp "$SRC_RES/catalog.json" "$APP/Contents/Resources/catalog.json"
 
@@ -116,7 +129,7 @@ PLIST
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 echo "==> Signing (ad hoc, local distribution)"
-codesign --force --deep --sign - --timestamp=none "$APP"
+codesign --force --sign - --timestamp=none "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP" 2>&1 | tail -2
 
 echo "==> Bundle ready: $APP"

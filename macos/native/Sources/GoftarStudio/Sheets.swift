@@ -35,6 +35,8 @@ enum LegalTexts {
         ("notice", "NOTICE and third-party attribution", "NOTICE.txt"),
         ("gpl", "GNU General Public License v3.0", "LICENSE.txt"),
         ("tinyasr", "TinyASR engine and model packs (GPL-3.0-or-later)", "TinyASR-LICENSE.txt"),
+        ("media", "FFmpeg 9.1 • local media", "FFmpeg.txt"),
+        ("lgpl", "GNU LGPL v2.1", "FFmpeg-LGPL-2.1.txt"),
         ("silero", "Silero VAD (MIT)", "Silero-VAD-MIT.txt"),
         ("vazir", "Vazirmatn typeface (OFL-1.1)", "Vazirmatn-OFL.txt")
     ]

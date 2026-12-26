@@ -216,6 +216,9 @@ public final class ModelStore: @unchecked Sendable {
             candidates.append(r.appendingPathComponent("Models/\(name)"))
             candidates.append(r.appendingPathComponent(name))
         }
+        if Bundle.main.bundleURL.pathExtension == "app" {
+            return candidates.first { fm.fileExists(atPath: $0.path) }
+        }
         if let r = ResourceLoader.url(forResource: "catalog", withExtension: "json")?.deletingLastPathComponent() {
             candidates.append(r.appendingPathComponent("Models/\(name)"))
             candidates.append(r.deletingLastPathComponent().appendingPathComponent("Resources/Models/\(name)"))
