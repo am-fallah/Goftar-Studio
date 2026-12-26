@@ -128,7 +128,7 @@ struct ExportSheet: View {
     private var _theme = SwiftUI.Environment(\.theme)
     private var theme: Theme { _theme.wrappedValue }
 
-    private var project: Project? { app.selectedProject }
+    private var project: Project? { app.outputProject }
 
     private var preview: String {
         guard let p = project else { return "" }

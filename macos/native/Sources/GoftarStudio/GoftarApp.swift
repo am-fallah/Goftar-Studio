@@ -65,6 +65,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let app = AppDelegate.sharedState else { return .terminateNow }
+        app.flushSave()
+        guard app.saveState != "error" else { return .terminateCancel }
+        guard app.liveStatus.isActive || app.liveSaving || app.hasPendingTake else { return .terminateNow }
+        app.go(.live)
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if app.hasPendingTake && !app.liveSaving {
+            alert.messageText = app.t("live.confirmQuit")
+            alert.informativeText = app.t("live.confirmDiscardBody")
+            alert.addButton(withTitle: app.t("live.save"))
+            alert.addButton(withTitle: app.t("common.cancel")).keyEquivalent = "\u{1b}"
+            alert.addButton(withTitle: app.t("live.discard")).hasDestructiveAction = true
+            switch alert.runModal() {
+            case .alertFirstButtonReturn:
+                Task { @MainActor in
+                    let saved = await app.saveLiveTake()
+                    sender.reply(toApplicationShouldTerminate: saved != nil)
+                }
+                return .terminateLater
+            case .alertThirdButtonReturn:
+                return app.discardLiveTake() ? .terminateNow : .terminateCancel
+            default: return .terminateCancel
+            }
+        }
+        let canStop = app.liveStatus == .listening || app.liveStatus == .paused
+        alert.messageText = app.t(canStop ? "live.stopFirst" : "live.finishFirst")
+        alert.addButton(withTitle: app.t("live.keepOpen"))
+        if canStop { alert.addButton(withTitle: app.t("live.stopReview")) }
+        if alert.runModal() == .alertSecondButtonReturn { app.stopLive() }
+        return .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         AppDelegate.sharedState?.flushSave()
         AppDelegate.sharedState?.captureStopOnQuit()
@@ -115,8 +149,9 @@ struct AppCommands: Commands {
                 .keyboardShortcut("z", modifiers: [.command, .shift])
         }
         CommandGroup(replacing: .newItem) {
-            Button("New Recording") { app.go(.live); app.beginNewLiveRecording() }
+            Button(app.t("live.new")) { app.go(.live); app.beginNewLiveRecording() }
                 .keyboardShortcut("n", modifiers: .command)
+                .disabled(app.liveStatus.isActive || app.liveSaving)
             Button("Import Audio or Video…") { app.importPanel() }
                 .keyboardShortcut("o", modifiers: .command)
             Button(app.tOr("library.importBackup", "Import Transcript Backup…", "ورود پشتیبان متن…")) { app.importBackupPanel() }
@@ -127,16 +162,16 @@ struct AppCommands: Commands {
         }
         CommandGroup(after: .saveItem) {
             Divider()
-            Button("Export Transcript…") { app.exportSelected() }
+            Button(app.t("studio.exportTitle") + "…") { app.exportSelected() }
                 .keyboardShortcut("e", modifiers: .command)
-                .disabled(app.selectedProject == nil)
+                .disabled(app.outputProject == nil)
             Button(app.tOr("library.backupExport", "Export Transcript Backup…", "خروجی پشتیبان متن…")) { app.exportBackupPanel() }
-                .disabled(app.selectedProject == nil)
+                .disabled(app.selectedProject == nil || app.screen == .live)
             Divider()
             Menu(app.tOr("copy.transcriptAs", "Copy Transcript As", "رونوشت متن به‌صورت")) {
                 transcriptCopyCommands
             }
-            .disabled(app.selectedProject == nil)
+            .disabled(app.outputProject == nil)
         }
         CommandGroup(after: .pasteboard) {
             Divider()
@@ -208,7 +243,7 @@ struct AppCommands: Commands {
             .keyboardShortcut("t", modifiers: [.command, .shift])
         Button(app.t(TranscriptCopyKind.speakers.titleKey)) { _ = app.copyTranscript(kind: .speakers) }
             .keyboardShortcut("s", modifiers: [.command, .shift])
-            .disabled(!(app.selectedProject.map { TranscriptClipboard.hasSpeakers($0) } ?? false))
+            .disabled(!(app.outputProject.map { TranscriptClipboard.hasSpeakers($0) } ?? false))
         Divider()
         Button(app.t(TranscriptCopyKind.markdown.titleKey)) { _ = app.copyTranscript(kind: .markdown) }
             .keyboardShortcut("m", modifiers: [.command, .shift])

@@ -26,8 +26,8 @@ public enum AudioError: Error, LocalizedError, Sendable {
         case .unsupported(let s): return s
         case .decodeFailed(let s): return s
         case .cancelled: return "Cancelled"
-        case .microphoneDenied: return "Microphone access is off. Allow Goftar Studio in System Settings › Privacy & Security › Microphone."
-        case .microphoneUnavailable: return "No microphone input device is available."
+        case .microphoneDenied: return tr("live.micDeniedBody")
+        case .microphoneUnavailable: return tr("live.inputUnavailable")
         case .captureFailed(let s): return s
         }
     }
@@ -39,17 +39,31 @@ public enum WAVWriter {
         var data = Data()
         func u32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
         func u16(_ v: UInt16) { var x = v.littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
+        guard samples.count <= (Int(UInt32.max) - 36) / 2 else { throw AudioError.storage }
         let byteCount = UInt32(samples.count * 2)
         data.append(Data("RIFF".utf8)); u32(36 + byteCount); data.append(Data("WAVE".utf8))
         data.append(Data("fmt ".utf8)); u32(16); u16(1); u16(1); u32(UInt32(sampleRate)); u32(UInt32(sampleRate * 2)); u16(2); u16(16)
         data.append(Data("data".utf8)); u32(byteCount)
-        var pcm = [Int16](repeating: 0, count: samples.count)
-        for i in samples.indices {
-            let v = max(-1, min(1, samples[i]))
-            pcm[i] = Int16(v * 32767.0)
+        // Stream large takes to a private sibling, then replace atomically.
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".take-\(UUID().uuidString).tmp")
+        let fd = open(temp.path, O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else { throw AudioError.storage }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        do {
+            try file.write(contentsOf: data)
+            for start in stride(from: 0, to: samples.count, by: 32_000) {
+                let part = samples[start..<min(start + 32_000, samples.count)]
+                let pcm = part.map { Int16(($0.isFinite ? max(-1, min(1, $0)) : 0) * 32767.0) }
+                try pcm.withUnsafeBytes { try file.write(contentsOf: $0) }
+            }
+            try file.synchronize()
+            try file.close()
+            guard rename(temp.path, url.path) == 0 else { throw AudioError.storage }
+        } catch {
+            try? file.close()
+            try? FileManager.default.removeItem(at: temp)
+            throw AudioError.storage
         }
-        pcm.withUnsafeBytes { data.append(contentsOf: $0) }
-        try data.write(to: url, options: .atomic)
     }
 }
 
@@ -136,20 +150,15 @@ public final class MicrophoneCapture: @unchecked Sendable {
     private var engine: AVAudioEngine?
     private var converter: AVAudioConverter?
     private let queue = DispatchQueue(label: "goftar.capture", qos: .userInitiated)
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var errorHandler: (@Sendable (String) -> Void)?
-    public private(set) var isRunning = false
-    public private(set) var activeDeviceUID: String?
+    private var isRunning = false
 
     public init() {}
 
-    public static var interruptMessage: String {
-        "The audio input device changed or was disconnected. The take was kept up to this point."
-    }
-
     /// Requests microphone permission (first call shows the macOS prompt) and starts capture.
     /// Passing a device UID selects that CoreAudio input; nil uses the system default input.
-    public func start(deviceUID: String? = nil, onChunk: @escaping @Sendable ([Float]) -> Void, onLevel: @escaping @Sendable (Float) -> Void, onError: @escaping @Sendable (String) -> Void) async throws {
+    public func start(deviceUID: String? = nil, onChunk: @escaping @Sendable ([Float]) -> Void, onError: @escaping @Sendable (String) -> Void) async throws {
         let status = AVCaptureDevice.authorizationStatus(for: .audio)
         if status == .denied || status == .restricted { throw AudioError.microphoneDenied }
         if status == .notDetermined {
@@ -160,40 +169,36 @@ public final class MicrophoneCapture: @unchecked Sendable {
         }
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             queue.async {
-                do { try self.startLocked(deviceUID: deviceUID, onChunk: onChunk, onLevel: onLevel, onError: onError); cont.resume() }
+                do { try self.startLocked(deviceUID: deviceUID, onChunk: onChunk, onError: onError); cont.resume() }
                 catch { cont.resume(throwing: error) }
             }
         }
     }
 
-    private func startLocked(deviceUID: String?, onChunk: @escaping @Sendable ([Float]) -> Void, onLevel: @escaping @Sendable (Float) -> Void, onError: @escaping @Sendable (String) -> Void) throws {
+    private func startLocked(deviceUID: String?, onChunk: @escaping @Sendable ([Float]) -> Void, onError: @escaping @Sendable (String) -> Void) throws {
         if isRunning { stopLocked() }
         let engine = AVAudioEngine()
         let input = engine.inputNode
-        // A chosen device that no longer exists falls back to the system default instead of failing silently.
-        if let uid = deviceUID, !uid.isEmpty, let id = AudioInputDevices.deviceID(forUID: uid) {
-            guard let unit = input.audioUnit else { throw AudioError.captureFailed("Could not open the chosen microphone input.") }
+        if let uid = deviceUID, !uid.isEmpty {
+            guard let id = AudioInputDevices.deviceID(forUID: uid) else { throw AudioError.microphoneUnavailable }
+            guard let unit = input.audioUnit else { throw AudioError.microphoneUnavailable }
             var device = id
             let status = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &device, UInt32(MemoryLayout<AudioDeviceID>.size))
             if status != noErr {
-                throw AudioError.captureFailed("Could not select the chosen microphone input.")
+                throw AudioError.microphoneUnavailable
             }
-            activeDeviceUID = uid
-        } else {
-            activeDeviceUID = deviceUID
         }
         let inFormat = input.outputFormat(forBus: 0)
         guard inFormat.sampleRate > 0, inFormat.channelCount > 0 else { throw AudioError.microphoneUnavailable }
         guard let outFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false) else {
-            throw AudioError.captureFailed("Could not create the 16 kHz capture format.")
+            throw AudioError.captureFailed(tr("live.formatFailure"))
         }
         guard let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
-            throw AudioError.captureFailed("Could not create the audio sample-rate converter.")
+            throw AudioError.captureFailed(tr("live.formatFailure"))
         }
         self.converter = converter
         let ratio = inFormat.sampleRate / 16_000.0
-        input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { [weak self] buffer, _ in
-            guard let self = self, self.isRunning else { return }
+        input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { buffer, _ in
             let frames = Double(buffer.frameLength) / ratio
             let capacity = AVAudioFrameCount(max(64, frames + 64))
             guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: capacity) else { return }
@@ -208,10 +213,6 @@ public final class MicrophoneCapture: @unchecked Sendable {
             if status == .error || out.frameLength == 0 { return }
             guard let ptr = out.floatChannelData?[0] else { return }
             let chunk = Array(UnsafeBufferPointer(start: ptr, count: Int(out.frameLength)))
-            var sum: Float = 0
-            for v in chunk { sum += v * v }
-            let rms = (sum / Float(max(1, chunk.count))).squareRoot()
-            onLevel(min(1, rms * 6))
             onChunk(chunk)
         }
         engine.prepare()
@@ -222,33 +223,35 @@ public final class MicrophoneCapture: @unchecked Sendable {
         self.engine = engine
         self.errorHandler = onError
         isRunning = true
-        installObservers(for: engine)
+        installObservers(for: engine, uid: deviceUID)
     }
 
-    private func installObservers(for engine: AVAudioEngine) {
+    private func installObservers(for engine: AVAudioEngine, uid: String?) {
         removeObservers()
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-            self?.interrupted("The audio input device changed. The take was kept up to this point.")
-        })
-        observers.append(center.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: nil, queue: nil) { [weak self] _ in
-            self?.interrupted("The audio input device was disconnected. The take was kept up to this point.")
-        })
-        observers.append(center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { [weak self] _ in
-            self?.interrupted("The Mac went to sleep and recording stopped. The take was kept up to this point.")
-        })
+        let sleep = NSWorkspace.shared.notificationCenter
+        observers.append((center, center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self, weak engine] _ in
+            self?.interrupted(tr("live.routeChanged"), engine: engine)
+        }))
+        observers.append((center, center.addObserver(forName: AVCaptureDevice.wasDisconnectedNotification, object: nil, queue: nil) { [weak self, weak engine] note in
+            guard let device = note.object as? AVCaptureDevice, device.hasMediaType(.audio),
+                  uid != nil && uid == device.uniqueID else { return }
+            self?.interrupted(tr("live.inputRemoved"), engine: engine)
+        }))
+        observers.append((sleep, sleep.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: nil) { [weak self, weak engine] _ in
+            self?.interrupted(tr("live.sleep"), engine: engine)
+        }))
     }
 
-    private func interrupted(_ message: String) {
+    private func interrupted(_ message: String, engine: AVAudioEngine?) {
         queue.async {
-            guard self.isRunning else { return }
+            guard self.isRunning, self.engine === engine else { return }
             self.errorHandler?(message)
         }
     }
 
     private func removeObservers() {
-        let center = NotificationCenter.default
-        for o in observers { center.removeObserver(o) }
+        for (center, token) in observers { center.removeObserver(token) }
         observers.removeAll()
     }
 
@@ -266,6 +269,5 @@ public final class MicrophoneCapture: @unchecked Sendable {
         engine?.stop()
         engine = nil
         converter = nil
-        activeDeviceUID = nil
     }
 }

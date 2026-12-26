@@ -14,19 +14,20 @@ struct InputMenu<Items: View>: View {
     private var theme: Theme { _theme.wrappedValue }
 
     var body: some View {
+        // macOS may reduce custom Menu labels to their raw text and icon.
+        // Keep the frame outside the menu so the hit target stays visible.
         Menu { items() } label: {
-            HStack(spacing: 7) {
-                CarbonIcon(name: icon, size: 12.5).foregroundStyle(theme.text2)
-                Text(value).font(app.font(13, .medium)).foregroundStyle(theme.text)
-                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: limit, alignment: .leading)
-                CarbonIcon(name: "chevron.down", size: 9, weight: .semibold).foregroundStyle(theme.text3)
-            }
-            .padding(.horizontal, 10).frame(height: 32)
-            .background(theme.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.hairlineStrong, lineWidth: 0.8))
-            .contentShape(Rectangle())
+            Label(value, systemImage: icon)
+                .font(app.font(13, .medium)).lineLimit(1).truncationMode(.middle)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.visible)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: limit + 45)
+        .padding(.horizontal, 10).frame(height: 32)
+        .background(theme.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.hairlineStrong, lineWidth: 0.8))
+        .fixedSize()
         .help(label + " · " + value)
         .accessibilityLabel(label).accessibilityValue(value)
     }

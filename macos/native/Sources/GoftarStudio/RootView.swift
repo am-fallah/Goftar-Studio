@@ -61,6 +61,20 @@ struct RootView: View {
         } message: {
             Text(app.errorMessage ?? "")
         }
+        .confirmationDialog(app.t(app.pendingTakeAction == .discard ? "live.confirmDiscard" : "live.confirmNew"),
+            isPresented: Binding(get: { app.pendingTakeAction != nil }, set: { if !$0 { app.pendingTakeAction = nil } }),
+            titleVisibility: .visible, presenting: app.pendingTakeAction
+        ) { action in
+            if action != .discard {
+                Button(app.t("live.save")) { Task { await app.resolveTakeAction(action, save: true) } }
+            }
+            Button(app.t("live.discard"), role: .destructive) {
+                Task { await app.resolveTakeAction(action, save: false) }
+            }
+            Button(app.t("common.cancel"), role: .cancel) {}
+        } message: { action in
+            Text(app.t(action == .discard ? "live.confirmDiscardBody" : "live.confirmNewBody"))
+        }
         .onExitCommand {
             if app.focusMode { app.focusMode = false }
             else if app.findOpen { app.findOpen = false }

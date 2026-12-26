@@ -1,0 +1,30 @@
+#!/bin/bash
+# Developer-only, native AppKit snapshots and assertions. Never point at the owner's library.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+MODE="${1:-phase4-live}"
+case "$MODE" in
+    phase4-live|phase4-surfaces|phase4-metrics|waves|wave-stills|motion|phase3) ;;
+    *) echo "Unknown capture mode $MODE" >&2; exit 2 ;;
+esac
+WORK="$ROOT/build/phase4"
+mkdir -p "$WORK"
+APP="${GOFTAR_TEST_APP:-$ROOT/build/Goftar Studio.app}/Contents/MacOS/GoftarStudio"
+export GOFTAR_FIXTURE_DIR="${GOFTAR_FIXTURES:-$ROOT/../web/tests/fixtures}"
+export GOFTAR_TEST_MEDIA="$WORK/fixtures"
+export GOFTAR_SUPPORT_DIR="$(mktemp -d "$WORK/gui-$MODE.XXXXXX")"
+export HOME="$GOFTAR_SUPPORT_DIR/Home" CFFIXED_USER_HOME="$GOFTAR_SUPPORT_DIR/Home"
+export TMPDIR="$GOFTAR_SUPPORT_DIR/Temporary"
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+OUT="$GOFTAR_SUPPORT_DIR/Captures"
+mkdir -p "$HOME" "$TMPDIR" "$OUT"
+test -x "$APP"
+test -s "$GOFTAR_FIXTURE_DIR/audio/fa-scientists.wav"
+if [ "$MODE" = phase4-surfaces ]; then test -s "$GOFTAR_TEST_MEDIA/bilingual.mkv"; fi
+printf 'Captures are in %s\n' "$OUT"
+cd "$HOME"
+sandbox-exec -f "$ROOT/scripts/phase4/offline.sb" "$APP" --snapshot "$OUT" --snapshot-mode "$MODE" -ApplePersistenceIgnoreState YES
+case "$MODE" in
+    phase4-*) test -s "$OUT/checks.json" ;;
+esac

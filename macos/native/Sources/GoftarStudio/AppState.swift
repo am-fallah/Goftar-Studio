@@ -33,7 +33,7 @@ enum LiveStatus: String {
     var isActive: Bool { self == .starting || self == .listening || self == .paused || self == .processing }
     var key: String {
         switch self {
-        case .ready: return "live.ready"; case .starting: return "live.ready"; case .listening: return "live.listening"
+        case .ready: return "live.ready"; case .starting: return "live.starting"; case .listening: return "live.listening"
         case .paused: return "live.paused"; case .processing: return "live.processing"; case .completed: return "live.completed"
         case .denied: return "live.denied"; case .nosignal: return "live.nosignal"; case .error: return "live.error"
         }
@@ -114,16 +114,21 @@ final class AppState: ObservableObject {
     var mediaQuality: QualityMode { mediaQualityOverride ?? settings.defaultQuality }
 
     @Published var liveStatus: LiveStatus = .ready
-    @Published var liveCommitted: [AsrWord] = []
+    private(set) var liveParagraphs: [String] = []
+    @Published var liveCommitted: [AsrWord] = [] {
+        didSet {
+            if oldValue != liveCommitted {
+                liveParagraphs = segmentsFromWords(liveCommitted).map(\.text)
+            }
+        }
+    }
     @Published var livePartial: [AsrWord] = []
     @Published var liveElapsed: Double = 0
-    @Published var liveLevel: Float = 0
     @Published var liveError: String? = nil
     @Published var liveLanguageOption: String = "fa"
     @Published var liveQuality: QualityMode = .balanced
     @Published var liveSavedProjectID: String? = nil
     @Published var liveDetectedLanguage: String? = nil
-    @Published var livePeakCount: Int = 0
     @Published var liveWaveform: WaveformSnapshot = .empty
     #if GOFTAR_REVIEW
     @Published var waveformStyle: WaveformStyle = .goftar
@@ -179,18 +184,10 @@ final class AppState: ObservableObject {
     private var uiState: PersistedUIState
     private var lastScreenForUI: Screen
 
-    // Live internals
-    private var liveRecordedPCM: [Float] = []
-    private var livePreBuffer: [Float] = []
-    private var pendingLiveChunks: [[Float]] = []
-    private var liveSessionReady = false
-    private var liveSessionModel = "fa"
-    private var liveSessionLanguage = "fa"
-    private var livePushTask: Task<Void, Never>?
-    private var autoDetectTask: Task<Void, Never>?
-    private var livePendingProject: Project?
-    private var liveStopping = false
-    private var waveformLevels = WaveformLevels()
+    var take = LiveTakeSession()
+    @Published var liveSaving = false
+    @Published var liveStorageError: String?
+    @Published var pendingTakeAction: TakeAction?
 
     // Undo internals: snapshots are registered on the window's native UndoManager so Edit › Undo works.
     private var lastUndoKey: String?
@@ -228,8 +225,7 @@ final class AppState: ObservableObject {
         screen = lastScreenForUI
         selectedProjectID = uiState.selectedProjectId
         liveQuality = loaded.defaultQuality
-        liveLanguageOption = loaded.lastModel == "fa" ? "fa" : (loaded.preferredLanguages.first ?? "fa")
-        if liveLanguageOption != "fa" && liveLanguageOption != "en" { liveLanguageOption = "fa" }
+        liveLanguageOption = Catalog.shared.model(loaded.lastModel)?.langs.first?.code ?? "fa"
         applyAppearance()
         refreshProjects()
         refreshModels()
@@ -274,6 +270,9 @@ final class AppState: ObservableObject {
     func applySettings(_ mutate: (inout AppSettings) -> Void) {
         var s = settings
         mutate(&s)
+        if !liveStatus.isActive, s.defaultQuality != settings.defaultQuality { liveQuality = s.defaultQuality }
+        if s.defaultQuality != settings.defaultQuality { mediaQualityOverride = nil }
+        if s.lastModel != settings.lastModel || s.autoDetectLanguage != settings.autoDetectLanguage { mediaLanguageOverride = nil }
         settings = s
         SettingsStore.shared.replace(s)
         L10n.shared.setLanguage(s.uiLanguage)
@@ -500,6 +499,7 @@ final class AppState: ObservableObject {
                 }
             }
             if selectedProjectID == id { selectedProjectID = nil }
+            if liveSavedProjectID == id { resetLiveState() }
             refreshProjects()
             showToast(t("library.deleteDone"))
         } catch { errorMessage = error.localizedDescription }
@@ -699,7 +699,7 @@ final class AppState: ObservableObject {
     }
 
     func renderSelectedExport(format: ExportFormat? = nil) -> (text: String, name: String)? {
-        guard let p = selectedProject else { return nil }
+        guard let p = outputProject else { return nil }
         let opts = exportOptions(format: format)
         let text = Exporters.render(p, opts)
         let ext = (format ?? exportFormat).rawValue
@@ -708,6 +708,12 @@ final class AppState: ObservableObject {
     }
 
     // MARK: Clipboard
+
+    #if GOFTAR_REVIEW
+    lazy var transcriptPasteboard: NSPasteboard = CommandLine.arguments.contains("--snapshot") ? .withUniqueName() : .general
+    #else
+    let transcriptPasteboard = NSPasteboard.general
+    #endif
 
     func copyToast(kind: TranscriptCopyKind, original: Bool = false) -> String {
         switch kind {
@@ -728,7 +734,7 @@ final class AppState: ObservableObject {
     /// export serializers. Never mutates the stored project.
     @discardableResult
     func copyTranscript(kind: TranscriptCopyKind, project: Project? = nil, original: Bool = false, segments: [Segment]? = nil, confirm: Bool = true) -> Bool {
-        guard let target = project ?? selectedProject else { return false }
+        guard let target = project ?? outputProject else { return false }
         if target.id == selectedProjectID { flushSave() }
         let latest = projects.first(where: { $0.id == target.id }) ?? target
         let text = TranscriptClipboard.render(project: latest, kind: kind, original: original, segments: segments)
@@ -764,7 +770,7 @@ final class AppState: ObservableObject {
     /// Default full-transcript copy: clean text without timestamps, paragraph structure preserved.
     @discardableResult
     func copySelectedExport() -> Bool {
-        copyTranscript(kind: .cleanText, project: selectedProject, original: false)
+        copyTranscript(kind: .cleanText, project: outputProject, original: false)
     }
 
     /// Copies the Export sheet preview using the sheet's chosen format and options.
@@ -772,8 +778,8 @@ final class AppState: ObservableObject {
     func copyExportText() -> Bool {
         flushSave()
         guard let r = renderSelectedExport() else { return false }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(r.text, forType: .string)
+        transcriptPasteboard.clearContents()
+        guard transcriptPasteboard.setString(r.text, forType: .string) else { return false }
         showToast(tOr("copy.done.export", "Copied using export settings", "با تنظیمات خروجی رونوشت شد"))
         return true
     }
@@ -784,8 +790,8 @@ final class AppState: ObservableObject {
             if confirm { showToast(tOr("copy.none", "Nothing to copy", "چیزی برای رونوشت نیست")) }
             return false
         }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        transcriptPasteboard.clearContents()
+        guard transcriptPasteboard.setString(text, forType: .string) else { return false }
         lastCopiedKind = kind.rawValue
         if confirm { showToast(copyToast(kind: kind, original: original)) }
         return true
@@ -858,266 +864,6 @@ final class AppState: ObservableObject {
             do { try r.text.write(to: url, atomically: true, encoding: .utf8); showToast(t("studio.exportDone", ["name": url.lastPathComponent])) }
             catch { errorMessage = error.localizedDescription }
         }
-    }
-
-    // MARK: Live recording
-
-    func resetLiveState() {
-        capture.stop()
-        livePushTask?.cancel(); livePushTask = nil
-        autoDetectTask?.cancel(); autoDetectTask = nil
-        liveSessionReady = false
-        liveRecordedPCM = []; livePreBuffer = []; pendingLiveChunks = []
-        waveformLevels.reset(); liveWaveform = .empty
-        liveCommitted = []; livePartial = []; liveElapsed = 0; liveLevel = 0
-        liveError = nil; livePendingProject = nil; liveSavedProjectID = nil; liveDetectedLanguage = nil; liveStopping = false
-        liveStatus = .ready
-    }
-
-    func languageChoices() -> [(id: String, label: String)] {
-        var items: [(id: String, label: String)] = [("auto", t("live.auto"))]
-        var seen = Set<String>()
-        let models = installedModels.compactMap(\.model).sorted { $0.id == "fa" && $1.id != "fa" }
-        for lang in models.flatMap(\.langs) where seen.insert(lang.code).inserted {
-            let label = lang.code == "fa" ? "فارسی" : lang.code == "en" ? "English" : (isRTL ? lang.native : lang.en)
-            items.append((lang.code, label))
-        }
-        return items
-    }
-
-    func liveLanguageChoices() -> [(id: String, label: String, sub: String)] {
-        var out: [(String, String, String)] = [("fa", "فارسی", "fa · v2")]
-        if installedModels.contains(where: { $0.id == "en-ru-uk" }) { out.append(("en", "English", "en · v2")) }
-        out.append(("auto", t("live.auto"), "TinyLID"))
-        return out
-    }
-
-    func beginNewLiveRecording() {
-        guard !liveStatus.isActive else { return }
-        Task { await startLive() }
-    }
-
-    private func pickModel(forLanguage lang: String) -> String {
-        if installedModels.contains(where: { $0.id == "fa" }), Catalog.shared.model("fa")?.langs.contains(where: { $0.code == lang }) == true { return "fa" }
-        if let m = installedModels.first(where: { Catalog.shared.model($0.id)?.langs.contains(where: { $0.code == lang }) == true }) { return m.id }
-        return installedModels.first?.id ?? "fa"
-    }
-
-    private func startLive() async {
-        resetLiveState()
-        liveStopping = false
-        liveStatus = .starting
-        liveQuality = settings.defaultQuality
-        if liveLanguageOption != "auto" {
-            let modelId = pickModel(forLanguage: liveLanguageOption)
-            do {
-                _ = try await engine.loadModel(modelId)
-                let resolved = try await engine.liveStart(modelId: modelId, language: liveLanguageOption, beam: liveQuality.beam, lowCpu: settings.liveLowCpu)
-                liveSessionReady = true; liveSessionModel = modelId; liveSessionLanguage = resolved
-                engineLoaded = engine.loadedModelIDs()
-            } catch {
-                liveStatus = .error; liveError = error.localizedDescription; return
-            }
-        }
-        refreshInputDevices()
-        do {
-            try await capture.start(
-                deviceUID: settings.inputDeviceUID,
-                onChunk: { [weak self] chunk in Task { @MainActor in self?.handleLiveChunk(chunk) } },
-                onLevel: { [weak self] level in Task { @MainActor in if self?.liveStatus == .listening { self?.liveLevel = level } } },
-                onError: { [weak self] message in Task { @MainActor in self?.handleCaptureFailure(message) } }
-            )
-            if liveStatus == .starting { liveStatus = .listening }
-        } catch AudioError.microphoneDenied {
-            await engine.liveCancel(); liveSessionReady = false
-            liveStatus = .denied; liveError = AudioError.microphoneDenied.localizedDescription
-        } catch {
-            await engine.liveCancel(); liveSessionReady = false
-            liveStatus = .error; liveError = error.localizedDescription
-        }
-    }
-
-    /// Handles route changes, device removal, sleep and capture failures. A take with enough audio is
-    /// settled and kept instead of being discarded; capture always stops and the waveform freezes.
-    private func handleCaptureFailure(_ message: String) {
-        guard liveStatus.isActive, !liveStopping else { return }
-        capture.stop()
-        liveError = message
-        if liveStatus == .paused { liveStatus = .error; return }
-        if liveRecordedPCM.count >= 8_000 {
-            liveStopping = true
-            liveLevel = 0
-            liveStatus = .processing
-            Task { await finishLive(interruptedMessage: message) }
-        } else {
-            liveLevel = 0
-            liveStatus = .error
-        }
-    }
-
-    private func handleLiveChunk(_ chunk: [Float]) {
-        guard liveStatus == .listening, !liveStopping else { return }
-        liveRecordedPCM.append(contentsOf: chunk)
-        liveElapsed = Double(liveRecordedPCM.count) / 16_000.0
-        waveformLevels.ingest(samples: chunk, barSamples: WaveformLevels.liveWindow)
-        liveWaveform = waveformLevels.snapshot
-        if liveSessionReady {
-            pendingLiveChunks.append(chunk)
-            drainLive()
-        } else {
-            livePreBuffer.append(contentsOf: chunk)
-            if autoDetectTask == nil, livePreBuffer.count >= 48_000 { startAutoDetect() }
-        }
-    }
-
-    private func startAutoDetect() {
-        let sample = Array(livePreBuffer.prefix(480_000))
-        let candidateModel = installedModels.first(where: { $0.id == settings.lastModel })?.id ?? installedModels.first?.id ?? "fa"
-        let candidates = languageCandidates(for: candidateModel)
-        autoDetectTask = Task { [weak self] in
-            guard let self = self else { return }
-            var detected: LanguagePrediction? = nil
-            for _ in 0..<6 {
-                detected = try? await self.engine.detectLanguage(pcm: sample, candidates: candidates)
-                if detected != nil { break }
-                try? await Task.sleep(nanoseconds: 150_000_000)
-            }
-            guard !Task.isCancelled, self.liveStatus == .listening || self.liveStatus == .paused || self.liveStatus == .processing else { return }
-            let lang = detected?.language ?? (self.liveLanguageOption == "en" ? "en" : "fa")
-            let resolvedLang = (lang == "fa" || lang == "en") ? lang : (Catalog.shared.model(self.pickModel(forLanguage: lang))?.langs.first(where: { $0.code == lang })?.code ?? "fa")
-            let modelId = self.pickModel(forLanguage: resolvedLang)
-            let modelLang = Catalog.shared.model(modelId)?.langs.first(where: { $0.code == resolvedLang })?.code ?? Catalog.shared.model(modelId)?.langs.first?.code ?? "fa"
-            do {
-                _ = try await self.engine.loadModel(modelId)
-                _ = try await self.engine.liveStart(modelId: modelId, language: modelLang, beam: self.liveQuality.beam, lowCpu: self.settings.liveLowCpu)
-                self.liveSessionReady = true; self.liveSessionModel = modelId; self.liveSessionLanguage = modelLang
-                self.liveDetectedLanguage = modelLang
-                self.engineLoaded = self.engine.loadedModelIDs()
-                if !self.livePreBuffer.isEmpty {
-                    self.pendingLiveChunks.append(self.livePreBuffer)
-                    self.livePreBuffer = []
-                    self.drainLive()
-                }
-            } catch {
-                self.liveError = error.localizedDescription
-            }
-            self.autoDetectTask = nil
-        }
-    }
-
-    private func applyLive(_ events: [LiveEvent]) {
-        _ = AsrEngine.applyLiveEvents(events, committed: &liveCommitted, partial: &livePartial)
-    }
-
-    private func drainLive() {
-        guard livePushTask == nil else { return }
-        livePushTask = Task { [weak self] in
-            guard let self = self else { return }
-            while !self.pendingLiveChunks.isEmpty {
-                let chunk = self.pendingLiveChunks.removeFirst()
-                do { let events = try await self.engine.livePush(chunk); self.applyLive(events) }
-                catch { self.liveError = error.localizedDescription }
-            }
-            self.livePushTask = nil
-        }
-    }
-
-    func pauseLive() {
-        guard liveStatus == .listening else { return }
-        capture.stop()
-        liveStatus = .paused
-        liveLevel = 0
-    }
-
-    func resumeLive() {
-        guard liveStatus == .paused else { return }
-        liveStatus = .listening
-        Task {
-            do {
-                try await capture.start(
-                    deviceUID: settings.inputDeviceUID,
-                    onChunk: { [weak self] chunk in Task { @MainActor in self?.handleLiveChunk(chunk) } },
-                    onLevel: { [weak self] level in Task { @MainActor in if self?.liveStatus == .listening { self?.liveLevel = level } } },
-                    onError: { [weak self] message in Task { @MainActor in self?.handleCaptureFailure(message) } }
-                )
-            } catch { capture.stop(); liveStatus = .error; liveError = error.localizedDescription }
-        }
-    }
-
-    func stopLive() {
-        guard liveStatus == .listening || liveStatus == .paused, !liveStopping else { return }
-        liveStopping = true
-        capture.stop()
-        liveStatus = .processing
-        liveLevel = 0
-        Task { await finishLive() }
-    }
-
-    private func finishLive(interruptedMessage: String? = nil) async {
-        let detect = autoDetectTask
-        await detect?.value
-        if let push = livePushTask { await push.value }
-        if liveSessionReady {
-            do {
-                let events = try await engine.liveFinish()
-                applyLive(events)
-            } catch { liveError = error.localizedDescription }
-        }
-        liveSessionReady = false
-        livePartial = []
-        liveElapsed = Double(liveRecordedPCM.count) / 16_000.0
-        guard liveRecordedPCM.count >= 8_000 else {
-            liveStatus = .nosignal
-            liveError = interruptedMessage ?? t("live.noSignalBody")
-            return
-        }
-        let segments = segmentsFromWords(liveCommitted)
-        let duration = Double(liveRecordedPCM.count) / 16_000.0
-        let stamp = Date()
-        let wavURL = AppPaths.mediaDir.appendingPathComponent("take-\(Int(stamp.timeIntervalSince1970)).wav")
-        do { try? AppPaths.ensure(); try WAVWriter.write(samples: liveRecordedPCM, to: wavURL) } catch { liveError = error.localizedDescription }
-        let df = DateFormatter(); df.locale = Locale(identifier: settings.uiLanguage.localeIdentifier); df.dateFormat = settings.uiLanguage == .fa ? "d MMM، HH:mm" : "MMM d, HH:mm"
-        let name = (settings.uiLanguage == .fa ? "ضبط زنده " : "Live recording ") + df.string(from: stamp)
-        let langCode = liveSessionLanguage
-        let project = Project(
-            name: name, createdAt: stamp, updatedAt: stamp, kind: .recording, sourceName: name + ".wav", sourcePath: nil, mediaPath: wavURL.path,
-            duration: duration, language: LanguageInfo(asr: langCode, detected: liveDetectedLanguage, confidence: nil),
-            modelId: liveSessionModel, quality: liveQuality, refined: true, offset: 0, segments: segments, cues: nil,
-            cueSettings: settings.cueSettings, status: .ready, snippet: makeSnippet(segments)
-        )
-        let source = PCMSource(samples: liveRecordedPCM)
-        liveWaveform = await Task.detached { (try? WaveformSnapshot.overview(source)) ?? .empty }.value
-        livePendingProject = project
-        if let message = interruptedMessage { liveError = message }
-        liveStatus = .completed
-    }
-
-    @discardableResult
-    func saveLiveTake() -> String? {
-        if let id = liveSavedProjectID { return id }
-        guard var project = livePendingProject else { return nil }
-        project.updatedAt = Date()
-        do {
-            try projectStore.save(project)
-            liveSavedProjectID = project.id
-            liveError = nil
-            refreshProjects()
-            showToast(t("live.savedNote"))
-            return project.id
-        } catch { errorMessage = error.localizedDescription; return nil }
-    }
-
-    func openLiveInStudio() {
-        guard saveLiveTake() != nil else { return }
-        go(.studio)
-    }
-
-    func discardLiveTake() {
-        if liveStatus.isActive { Task { await engine.liveCancel() } }
-        if liveSavedProjectID == nil, let p = livePendingProject, let path = p.mediaPath, path.hasPrefix(AppPaths.mediaDir.path) {
-            try? FileManager.default.removeItem(atPath: path)
-        }
-        resetLiveState()
     }
 
     // MARK: Media queue
@@ -1521,8 +1267,8 @@ final class AppState: ObservableObject {
     }
 
     func copyDiagnostics() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(diagnosticReport, forType: .string)
+        transcriptPasteboard.clearContents()
+        transcriptPasteboard.setString(diagnosticReport, forType: .string)
         showToast(t("settings.reportCopied"))
     }
 

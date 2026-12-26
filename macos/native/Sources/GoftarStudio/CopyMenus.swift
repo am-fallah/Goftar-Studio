@@ -18,7 +18,7 @@ struct TranscriptCopyMenuItems: View {
 
     private var selectedSegments: [Segment] { app.orderedSelectedSegments }
     private var selectedCount: Int { selectedSegments.count }
-    private var project: Project? { app.selectedProject }
+    private var project: Project? { app.outputProject }
 
     private func title(_ kind: TranscriptCopyKind) -> String { app.t(kind.titleKey) }
 
@@ -140,25 +140,38 @@ struct ParagraphCopyIconButton: View {
     }
 }
 
-/// Top-bar Copy button: clean text is the first, default action; the menu exposes every profile.
+/// A single click always copies edited text without timestamps. The adjacent
+/// native menu retains every format and the Studio-only paragraph selection.
 struct TranscriptCopyMenuButton: View {
     private var _app = SwiftUI.EnvironmentObject<AppState>()
     private var app: AppState { _app.wrappedValue }
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
     var body: some View {
-        Menu {
-            TranscriptCopyMenuItems(scope: .full, includeSelectionItem: true)
-        } label: {
-            HStack(spacing: 5) {
-                CarbonIcon(name: "doc.on.doc", size: 11.5, weight: .semibold)
-                Text(app.tOr("copy.menu", "Copy", "رونوشت")).font(app.font(13, .semibold))
-                CarbonIcon(name: "chevron.down", size: 8.5, weight: .semibold)
+        HStack(spacing: 0) {
+            Button { _ = app.copySelectedExport() } label: {
+                HStack(spacing: 6) {
+                    CarbonIcon(name: "doc.on.doc", size: 12)
+                    Text(app.t("copy.menu")).font(app.font(12.5, .medium))
+                }
+                .padding(.horizontal, 10).frame(height: 28).contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(app.t("copy.menuHelp"))
+            Rectangle().fill(theme.hairlineStrong).frame(width: 1, height: 15)
+            Menu {
+                TranscriptCopyMenuItems(scope: .full, includeSelectionItem: app.screen == .studio)
+            } label: {
+                CarbonIcon(name: "chevron.down", size: 9, weight: .semibold).frame(width: 25, height: 28)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help(app.t("copy.transcriptAs")).accessibilityLabel(app.t("copy.transcriptAs"))
         }
-        .menuStyle(.button)
-        .buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+        .foregroundStyle(theme.text)
+        .background(theme.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.hairlineStrong, lineWidth: 0.8))
         .fixedSize()
-        .help(app.tOr("copy.menuHelp", "Copy transcript. Plain text without timestamps is the default. ⌘C still copies the selected text.", "رونوشت متن. متن ساده بدون زمان پیش‌فرض است. ⌘C همچنان متن انتخاب‌شده را رونوشت می‌کند."))
-        .disabled(app.selectedProject == nil)
+        .disabled(app.outputProject == nil)
     }
 }
 

@@ -71,6 +71,10 @@ enum SnapshotRunner {
         guard let app = AppDelegate.sharedState else { exit(1) }
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        if mode.hasPrefix("phase4") {
+            await PhaseFourChecks.run(app, out: out, mode: mode)
+            exit(0)
+        }
         if mode == "waves" || mode == "wave-stills" || mode == "motion" {
             await captureWaveforms(app, out: out, mode: mode)
             exit(0)
