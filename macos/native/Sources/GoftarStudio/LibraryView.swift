@@ -18,12 +18,21 @@ struct LibraryView: View {
             let width = geo.size.width
             let columns = LibraryColumns.forWidth(width)
             VStack(spacing: 0) {
-                topBar(width: width)
+                if app.projects.isEmpty {
+                    ScreenTopBar(title: app.t("library.title")) { EmptyView() }
+                } else {
+                    topBar(width: width)
+                }
                 Group {
                     if app.projects.isEmpty {
                         emptyLibrary
                     } else if list.isEmpty {
-                        EmptyStateView(icon: "magnifyingglass", title: app.t("library.noResults", ["q": app.libraryQuery]), bodyText: app.t("library.noResultsBody"), actionTitle: app.t("library.clearSearch")) { app.libraryQuery = ""; app.libraryFilter = .all }
+                        EmptyWorkspace(art: .searchEmpty,
+                                       title: app.t(app.libraryQuery.isEmpty ? "library.noFiltered" : "library.noResults", ["q": app.libraryQuery]),
+                                       detail: app.t("library.noResultsBody")) {
+                            Button(app.t("library.clearFilters")) { app.libraryQuery = ""; app.libraryFilter = .all }
+                                .buttonStyle(CarbonButtonStyle(variant: .secondary))
+                        }
                     } else if app.libraryLayout == .list {
                         listView(columns: columns)
                     } else {
@@ -31,7 +40,7 @@ struct LibraryView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                footer
+                if !list.isEmpty { footer }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
@@ -124,7 +133,7 @@ struct LibraryView: View {
                     importButton(compact: false)
                 }
                 .padding(.horizontal, 20)
-                .frame(height: 46)
+                .frame(height: 52)
             } else if width >= 740 {
                 // Medium: compact filter menu frees room for the search field.
                 HStack(spacing: 8) {
@@ -136,7 +145,7 @@ struct LibraryView: View {
                     importButton(compact: false)
                 }
                 .padding(.horizontal, 20)
-                .frame(height: 46)
+                .frame(height: 52)
             } else {
                 // Compact: actions on the first row, flexible search + filter on the second.
                 VStack(spacing: 8) {
@@ -157,33 +166,24 @@ struct LibraryView: View {
             }
             Hairline()
         }
-        .background(theme.sidebar.opacity(0.55))
+        .background(theme.content)
     }
 
     private var topTitle: some View {
         Text(app.t("library.title"))
-            .font(app.font(14.5, .semibold))
+            .font(app.font(16, .semibold))
             .foregroundStyle(theme.text)
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
     }
 
     private var emptyLibrary: some View {
-        VStack(spacing: 10) {
-            ZStack {
-                Circle().fill(theme.accentSoft).frame(width: 58, height: 58)
-                CarbonIcon(name: "square.stack", size: 23, weight: .regular).foregroundStyle(theme.accentText)
-            }
-            Text(app.t("library.empty")).font(app.font(17, .semibold)).foregroundStyle(theme.text).multilineTextAlignment(.center)
-            Text(app.t("library.emptyBody")).font(app.font(13)).foregroundStyle(theme.text2).multilineTextAlignment(.center).frame(maxWidth: 400).fixedSize(horizontal: false, vertical: true)
+        EmptyWorkspace(art: .libraryEmpty, title: app.t("library.empty"), detail: app.t("library.emptyBody")) {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 8) { emptyActions }
-                VStack(spacing: 8) { emptyActions }
+                HStack(spacing: 9) { emptyActions }
+                VStack(spacing: 9) { emptyActions }
             }
-            .padding(.top, 6)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
     }
 
     @ViewBuilder private var emptyActions: some View {
@@ -308,7 +308,7 @@ private struct ProjectListRow: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(isSel ? theme.raised.opacity(0.7) : theme.control).frame(width: 36, height: 36)
                 CarbonIcon(name: iconName, size: 15).foregroundStyle(isSel ? theme.accentText : theme.text2)
             }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(project.name).font(app.font(13.5, .semibold)).foregroundStyle(isSel ? theme.accentText : theme.text).lineLimit(1).truncationMode(.middle)
                 if !project.snippet.isEmpty {
                     Text(project.snippet).font(app.font(12)).foregroundStyle(theme.text2).lineLimit(1).truncationMode(.tail)
@@ -321,7 +321,7 @@ private struct ProjectListRow: View {
             if columns.type { Text(app.t("common.\(project.kind.rawValue)")).frame(width: LibraryColumns.typeWidth, alignment: .trailing).lineLimit(1) }
             if columns.modified { Text(app.num(relativeDate(project.updatedAt, app.settings.uiLanguage))).frame(width: LibraryColumns.modifiedWidth, alignment: .trailing).lineLimit(1) }
             Menu {
-                rowMenu
+                ProjectActions(project: project)
             } label: {
                 CarbonIcon(name: "ellipsis", size: 13).foregroundStyle(theme.text2).frame(width: 28, height: 28)
             }
@@ -332,22 +332,39 @@ private struct ProjectListRow: View {
         .foregroundStyle(theme.text2)
         .monospacedDigit()
         .padding(.horizontal, 12)
-        .frame(height: 50)
+        .frame(height: 58)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isSel ? theme.accentSoft : (hover ? theme.hover.opacity(0.55) : theme.raised.opacity(0.0)))
+                .fill(isSel ? theme.accentSoft : (hover ? theme.hover : .clear))
         )
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(isSel ? theme.accent.opacity(0.25) : (hover ? theme.hairline : Color.clear), lineWidth: 1))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .onTapGesture(count: 2) { app.openProject(project.id) }
         .onTapGesture(count: 1) { app.selectedProjectID = project.id }
-        .contextMenu { rowMenu }
+        .accessibilityAddTraits(isSel ? .isSelected : [])
+        .accessibilityAction { app.openProject(project.id) }
+        .contextMenu { ProjectActions(project: project) }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(project.name), \(app.t("common.\(project.kind.rawValue)")), \(app.languageLabel(project.language, modelId: project.modelId))")
     }
 
-    @ViewBuilder private var rowMenu: some View {
+
+    private var iconName: String {
+        switch project.kind {
+        case .video: return "film"
+        case .recording: return "mic"
+        case .audio: return "waveform"
+        }
+    }
+}
+
+private struct ProjectActions: View {
+    private var _app = SwiftUI.EnvironmentObject<AppState>()
+    private var app: AppState { _app.wrappedValue }
+    let project: Project
+
+    var body: some View {
         Button(app.t("library.openEditor")) { app.openProject(project.id) }
         Button(app.t("common.duplicate")) { app.duplicateProject(project.id) }
         LibraryCopyMenu(project: project)
@@ -357,14 +374,6 @@ private struct ProjectListRow: View {
         Button(app.t("library.reveal")) { app.selectedProjectID = project.id; app.revealSelectedProject() }
         Divider()
         Button(app.t("library.deleteShort"), role: .destructive) { app.libraryDeleteTarget = project.id }
-    }
-
-    private var iconName: String {
-        switch project.kind {
-        case .video: return "film"
-        case .recording: return "mic"
-        case .audio: return "waveform"
-        }
     }
 }
 
@@ -416,10 +425,15 @@ private struct ProjectGridCell: View {
                 Text(app.t("common.\(project.kind.rawValue)")).font(app.font(11.5, .medium)).foregroundStyle(theme.text3)
                 Spacer()
                 Text(app.num(relativeDate(project.updatedAt, app.settings.uiLanguage))).font(app.font(11)).foregroundStyle(theme.text3).lineLimit(1)
+                Menu { ProjectActions(project: project) } label: {
+                    CarbonIcon(name: "ellipsis", size: 12).foregroundStyle(theme.text2).frame(width: 20, height: 24)
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel(app.t("library.rowMenu"))
             }
             Text(project.name).font(app.font(14, .semibold)).foregroundStyle(isSel ? theme.accentText : theme.text).lineLimit(1)
-            Text(project.snippet.isEmpty ? app.t("studio.emptyBody") : project.snippet)
-                .font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(3).frame(maxWidth: .infinity, minHeight: 48, alignment: .topLeading)
+            Text(project.snippet.isEmpty ? app.t("library.noText") : project.snippet)
+                .font(app.font(12.5)).foregroundStyle(theme.text2).lineLimit(3).frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
             HStack(spacing: 6) {
                 Text(app.num(formatClock(project.duration, hours: project.duration >= 3600))).monospacedDigit()
                 Text("·")
@@ -429,21 +443,14 @@ private struct ProjectGridCell: View {
             }
             .font(app.font(11.5)).foregroundStyle(theme.text3)
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(isSel ? theme.accentSoft : theme.raised))
+        .padding(16)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(isSel ? theme.accentSoft : (hover ? theme.panel : theme.raised)))
         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(isSel ? theme.accent.opacity(0.35) : (hover ? theme.hairlineStrong : theme.hairline), lineWidth: 1))
         .onHover { hover = $0 }
         .onTapGesture(count: 2) { app.openProject(project.id) }
         .onTapGesture(count: 1) { app.selectedProjectID = project.id }
-        .contextMenu {
-            Button(app.t("library.openEditor")) { app.openProject(project.id) }
-            Button(app.t("common.duplicate")) { app.duplicateProject(project.id) }
-            LibraryCopyMenu(project: project)
-            Divider()
-            Button(app.t("library.exportProject") + "…") { app.selectedProjectID = project.id; app.exportSheet = true }
-            Button(app.tOr("library.backupExport", "Export backup…", "خروجی پشتیبان…")) { app.selectedProjectID = project.id; app.exportBackupPanel() }
-            Divider()
-            Button(app.t("library.deleteShort"), role: .destructive) { app.libraryDeleteTarget = project.id }
-        }
+        .accessibilityAddTraits(isSel ? .isSelected : [])
+        .accessibilityAction { app.openProject(project.id) }
+        .contextMenu { ProjectActions(project: project) }
     }
 }

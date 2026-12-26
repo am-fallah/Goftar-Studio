@@ -132,10 +132,8 @@ extension AppState {
         if code.isEmpty { return t("live.auto") }
         let catalog = Catalog.shared
         var name: String? = nil
-        var rtlName = ""
         if let lang = catalog.models.flatMap({ $0.langs }).first(where: { $0.code.lowercased() == code }) {
             name = settings.uiLanguage == .fa ? lang.native : lang.en
-            rtlName = lang.native
         }
         let model = catalog.model(modelId)
         let version: String = {
@@ -143,12 +141,8 @@ extension AppState {
             if modelId == "fa" || modelId == "en-ru-uk" { return "v2" }
             return modelId
         }()
-        if settings.uiLanguage == .fa {
-            if let n = name { return "\(n) · \(version)" }
-            return "\(code.uppercased()) · \(version)"
-        }
-        if !rtlName.isEmpty, let n = name { return "\(n) · \(rtlName) \(version)" }
-        return "\(name ?? code.uppercased()) · \(version)"
+        let label = name ?? code.uppercased()
+        return version.isEmpty ? label : "\(label) · \(version)"
     }
 
     func editedSegmentCount(_ p: Project) -> Int {

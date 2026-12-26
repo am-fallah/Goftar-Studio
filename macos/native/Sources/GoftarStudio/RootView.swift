@@ -29,6 +29,7 @@ struct RootView: View {
         }
         .background(theme.content)
         .environment(\.theme, theme)
+        .environment(\.colorScheme, effectiveScheme)
         .environmentObject(app)
         .environment(\.layoutDirection, app.isRTL ? .rightToLeft : .leftToRight)
         .environment(\.carbonTheme, theme)
@@ -64,9 +65,7 @@ struct RootView: View {
             if app.focusMode { app.focusMode = false }
             else if app.findOpen { app.findOpen = false }
         }
-        .onChange(of: app.settings.uiLanguage) { _, _ in
-            // menu titles are rebuilt by SwiftUI via AppCommands observation
-        }
+
     }
 
     @ViewBuilder private var content: some View {
@@ -107,27 +106,26 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: 40)
-                .allowsHitTesting(false)
+            HStack(spacing: 9) {
+                AppLogo(size: 28).accessibilityHidden(true)
+                if !app.sidebarCollapsed {
+                    Text(app.isRTL ? "گفتار استودیو" : "Goftar Studio")
+                        .font(app.font(15, .semibold)).foregroundStyle(theme.text).lineLimit(1)
+                }
+            }
+            .padding(.horizontal, app.sidebarCollapsed ? 0 : 16)
+            .frame(maxWidth: .infinity, alignment: app.sidebarCollapsed ? .center : .leading)
+            .frame(height: 52)
+            .accessibilityLabel("Goftar Studio")
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
-                    if app.settings.uiLanguage == .fa && !app.sidebarCollapsed {
-                        // Brand mark in expanded Persian sidebar
-                        HStack(spacing: 8) {
-                            AppLogo(size: 22)
-                            Text("گفتار استودیو").font(app.font(13, .semibold)).foregroundStyle(theme.text)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 14).padding(.bottom, 10)
-                    }
                     ForEach(Array(groups.enumerated()), id: \.offset) { gi, group in
-                        if gi > 0 { Spacer().frame(height: app.sidebarCollapsed ? 10 : 14) }
+                        if gi > 0 { Spacer().frame(height: app.sidebarCollapsed ? 14 : 21) }
                         if !app.sidebarCollapsed {
-                            Text(app.t(group.key).uppercased())
-                                .font(app.font(11, .medium))
-                                .tracking(app.settings.uiLanguage == .fa ? 0 : 0.2)
+                            Text(app.t(group.key))
+                                .font(app.font(11.5, .semibold))
                                 .foregroundStyle(theme.text3)
-                                .padding(.horizontal, 16)
+                                .padding(.horizontal, 20)
                                 .padding(.bottom, 5)
                         }
                         ForEach(group.screens) { s in
@@ -155,49 +153,44 @@ struct SidebarView: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Hairline()
-            VStack(alignment: .leading, spacing: 0) {
-                if app.sidebarCollapsed {
-                    HStack { Spacer(); StatusDot(color: app.liveStatus.isActive ? theme.record : theme.green); Spacer() }
-                        .padding(.vertical, 12)
-                } else {
-                    HStack(alignment: .center, spacing: 8) {
-                        StatusDot(color: app.liveStatus.isActive ? theme.record : theme.green)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(app.settings.uiLanguage == .fa ? "گفتار استودیو · TinyASR" : "Goftar Studio · TinyASR")
-                                .font(app.font(11.5, .semibold)).foregroundStyle(theme.text).lineLimit(1)
-                            Text(app.settings.uiLanguage == .fa ? "در دسترس آفلاین · API ۱۰" : "Available offline · API 10")
-                                .font(app.font(10.5)).foregroundStyle(theme.text3).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 11)
-                    .padding(.bottom, 9)
-                }
-                Hairline()
-                Button { app.toggleSidebar() } label: {
+        let collapsed = app.sidebarCollapsed
+        let label = app.t(collapsed ? "nav.expand" : "nav.collapse")
+        return VStack(spacing: 8) {
+            if app.screen != .live && (app.liveStatus == .listening || app.liveStatus == .paused) {
+                Button { app.go(.live) } label: {
                     HStack(spacing: 8) {
-                        if app.sidebarCollapsed {
-                            Spacer()
-                            CarbonIcon(name: "chevron.forward", size: 11).foregroundStyle(theme.text2)
-                            Spacer()
-                        } else {
-                            CarbonIcon(name: "chevron.backward", size: 11).foregroundStyle(theme.text2)
-                            Text(app.t("nav.collapse")).font(app.font(12)).foregroundStyle(theme.text2)
-                            Spacer()
+                        CarbonIcon(name: app.liveStatus == .paused ? "pause.fill" : "record.circle", size: 14)
+                            .foregroundStyle(app.liveStatus == .paused ? theme.amber : theme.record)
+                        if !collapsed {
+                            Text(app.t(app.liveStatus.key)).font(app.font(12, .medium)).lineLimit(1)
+                            Spacer(minLength: 2)
+                            Text(app.num(Format.duration(app.liveElapsed))).font(app.font(12)).monospacedDigit()
                         }
                     }
-                    .padding(.horizontal, app.sidebarCollapsed ? 8 : 15)
-                    .frame(height: 36)
-                    .contentShape(Rectangle())
+                    .foregroundStyle(theme.text)
+                    .padding(9).background(theme.raised, in: RoundedRectangle(cornerRadius: 9))
                 }
                 .buttonStyle(.plain)
-                .help(app.sidebarCollapsed ? app.t("nav.expand") : app.t("nav.collapse"))
-                .accessibilityLabel(app.sidebarCollapsed ? app.t("nav.expand") : app.t("nav.collapse"))
+                .accessibilityLabel(app.t(app.liveStatus.key))
             }
+            HStack(spacing: 6) {
+                if !collapsed {
+                    CarbonIcon(name: "lock", size: 11)
+                    Text(app.t("nav.local")).font(app.font(11.5, .medium)).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                Button { app.toggleSidebar() } label: {
+                    CarbonIcon(name: "sidebar.leading", size: 15)
+                }
+                .buttonStyle(CarbonIconButtonStyle(size: 30))
+                .help(label).accessibilityLabel(label)
+            }
+            .foregroundStyle(theme.text2)
+            .padding(.horizontal, collapsed ? 0 : 6)
         }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 12)
     }
 }
 
@@ -218,10 +211,12 @@ struct SidebarResizeHandle: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(theme.hairline).frame(width: 1)
+            theme.sidebar
+            Rectangle().fill(theme.hairline).frame(width: 1).frame(maxWidth: .infinity, alignment: .trailing)
             Rectangle().fill(theme.accent.opacity(hover ? 0.55 : 0)).frame(width: 2)
         }
         .frame(width: 6)
+        .ignoresSafeArea(edges: .top)
         .contentShape(Rectangle())
         .onHover { inside in
             hover = inside
@@ -271,7 +266,7 @@ struct SidebarRow: View {
     var body: some View {
         let selected = app.screen == screen
         Button { app.go(screen) } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: collapsed ? 0 : 9) {
                 if collapsed {
                     Spacer(minLength: 0)
                     CarbonIcon(name: screen.icon, size: 15, weight: selected ? .semibold : .regular)
@@ -281,7 +276,7 @@ struct SidebarRow: View {
                     CarbonIcon(name: screen.icon, size: 14.5, weight: selected ? .semibold : .regular)
                         .foregroundStyle(selected ? theme.accentText : theme.text2)
                     Text(app.t(screen.navKey))
-                        .font(app.font(13, selected ? .semibold : .regular))
+                        .font(app.font(13.5, selected ? .semibold : .regular))
                         .foregroundStyle(selected ? theme.accentText : theme.text)
                         .lineLimit(1)
                     Spacer(minLength: 4)
@@ -294,7 +289,7 @@ struct SidebarRow: View {
                 }
             }
             .padding(.horizontal, collapsed ? 8 : 11)
-            .frame(height: 32)
+            .frame(height: 36)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(selected ? theme.accentSoft : (hovering ? theme.hover : Color.clear))
@@ -305,6 +300,7 @@ struct SidebarRow: View {
         .focusEffectDisabled()
         .padding(.horizontal, 9)
         .padding(.vertical, 1)
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .help(collapsed ? app.t(screen.navKey) : "")
         .accessibilityLabel(app.t(screen.navKey))
         .onHover { hovering = $0 }
@@ -331,7 +327,7 @@ struct ScreenTopBar<Trailing: View>: View {
                     .help(app.t("studio.exitFocus"))
             }
             Text(title)
-                .font(app.font(14.5, .semibold))
+                .font(app.font(16, .semibold))
                 .foregroundStyle(theme.text)
                 .lineLimit(1)
             if let b = badge {
@@ -344,8 +340,8 @@ struct ScreenTopBar<Trailing: View>: View {
             trailing()
         }
         .padding(.horizontal, 20)
-        .frame(height: 46)
-        .background(theme.sidebar.opacity(0.55))
+        .frame(height: 52)
+        .background(theme.content)
         .overlay(alignment: .bottom) { Hairline() }
     }
 }
@@ -354,22 +350,8 @@ struct ScreenTopBar<Trailing: View>: View {
 
 enum BrandImage {
     static let appIcon: NSImage? = {
-        let fm = FileManager.default
-        var candidates: [URL] = []
-        if let r = Bundle.main.resourceURL {
-            candidates.append(r.appendingPathComponent("AppIcon.png"))
-            candidates.append(r.appendingPathComponent("AppIcon.icns"))
-        }
-        let cwd = URL(fileURLWithPath: fm.currentDirectoryPath)
-        candidates.append(cwd.appendingPathComponent("native/Resources/AppIcon.png"))
-        candidates.append(cwd.appendingPathComponent("Resources/AppIcon.png"))
-        if let exe = Bundle.main.executableURL {
-            candidates.append(exe.deletingLastPathComponent().appendingPathComponent("../../../Resources/AppIcon.png").standardizedFileURL)
-        }
-        for url in candidates {
-            if let img = NSImage(contentsOf: url), img.isValid { return img }
-        }
-        return nil
+        guard let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png") else { return nil }
+        return NSImage(contentsOf: url)
     }()
 }
 

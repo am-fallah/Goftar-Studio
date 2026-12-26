@@ -4,6 +4,19 @@ import AppKit
 
 // MARK: - Button styles
 
+private struct ControlHover: ViewModifier {
+    private var hovered = SwiftUI.State(initialValue: false)
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(hovered.wrappedValue ? 0.055 : 0)).allowsHitTesting(false))
+            .onHover { hovered.wrappedValue = $0 }
+    }
+}
+
+private extension View {
+    func carbonHover() -> some View { modifier(ControlHover()) }
+}
+
 struct CarbonButtonStyle: ButtonStyle {
     enum Variant { case primary, secondary, ghost, danger, record, subtle }
     var variant: Variant = .secondary
@@ -14,12 +27,14 @@ struct CarbonButtonStyle: ButtonStyle {
     private var _enabled = SwiftUI.Environment(\.isEnabled)
     private var enabled: Bool { _enabled.wrappedValue }
 
+    private var direction = SwiftUI.Environment(\.layoutDirection)
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: compact ? 12 : 13, weight: .medium))
+            .font(AppFont.font(for: direction.wrappedValue == .rightToLeft ? .fa : .en, size: compact ? 12.5 : 13.5, weight: .medium))
             .lineLimit(1)
             .padding(.horizontal, compact ? 10 : 14)
-            .padding(.vertical, compact ? 5 : 7)
+            .padding(.vertical, compact ? 5 : 8)
             .frame(maxWidth: fullWidth ? .infinity : nil)
             .foregroundStyle(foreground)
             .background(
@@ -32,7 +47,7 @@ struct CarbonButtonStyle: ButtonStyle {
             )
             .opacity(enabled ? 1 : 0.45)
             .contentShape(Rectangle())
-            .focusEffectDisabled()
+            .carbonHover()
     }
 
     private var foreground: Color {
@@ -50,11 +65,11 @@ struct CarbonButtonStyle: ButtonStyle {
     }
     private func background(pressed: Bool) -> Color {
         switch variant {
-        case .primary: return pressed ? theme.accent.opacity(0.82) : theme.accent
-        case .danger: return pressed ? theme.red.opacity(0.82) : theme.red.opacity(0.9)
-        case .record: return pressed ? theme.record.opacity(0.82) : theme.record
-        case .secondary: return pressed ? theme.hover.opacity(1.6) : theme.raised
-        case .subtle: return pressed ? theme.control : theme.control
+        case .primary: return pressed ? theme.action.opacity(0.84) : theme.action
+        case .danger: return Color(hex: pressed ? "#A92232" : "#C52939")
+        case .record: return Color(hex: pressed ? "#BA2C38" : "#D33240")
+        case .secondary: return pressed ? theme.control : theme.raised
+        case .subtle: return pressed ? theme.raised : theme.control
         case .ghost: return pressed ? theme.accentSoft : .clear
         }
     }
@@ -78,7 +93,7 @@ struct CarbonIconButtonStyle: ButtonStyle {
             )
             .opacity(enabled ? 1 : 0.4)
             .contentShape(Rectangle())
-            .focusEffectDisabled()
+            .carbonHover()
     }
 }
 
@@ -459,34 +474,6 @@ struct RowDivider: View {
     var body: some View { Rectangle().fill(theme.hairline).frame(height: 1).padding(.leading, 14) }
 }
 
-// MARK: - Empty state
-
-struct EmptyStateView: View {
-    let icon: String
-    let title: String
-    let bodyText: String
-    var actionTitle: String? = nil
-    var action: (() -> Void)? = nil
-    private var _theme = SwiftUI.Environment(\.theme)
-    private var theme: Theme { _theme.wrappedValue }
-    private var _app = SwiftUI.EnvironmentObject<AppState>()
-    private var app: AppState { _app.wrappedValue }
-    var body: some View {
-        VStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 18, style: .continuous).fill(theme.accentSoft).frame(width: 64, height: 64)
-                CarbonIcon(name: icon, size: 24, weight: .regular).foregroundStyle(theme.accentText)
-            }
-            Text(title).font(app.font(17, .semibold)).foregroundStyle(theme.text).multilineTextAlignment(.center)
-            Text(bodyText).font(app.font(13)).foregroundStyle(theme.text2).multilineTextAlignment(.center).frame(maxWidth: 380).fixedSize(horizontal: false, vertical: true)
-            if let at = actionTitle, let act = action {
-                Button(at, action: act).buttonStyle(CarbonButtonStyle(variant: .primary)).padding(.top, 4)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(24)
-    }
-}
 
 // MARK: - Flow layout for tag rows
 

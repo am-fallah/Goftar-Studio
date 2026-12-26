@@ -1,3 +1,4 @@
+#if GOFTAR_REVIEW
 // Deterministic in-app window snapshots for visual QA (no screen-recording permission needed).
 // Activated with: GoftarStudio --snapshot <dir> [--snapshot-mode core|persian|states|phase3|all]
 import SwiftUI
@@ -39,7 +40,7 @@ enum SnapshotRunner {
     static func captureAux(to dir: URL, name: String, classNameContains: String? = nil) async {
         await sleep(450)
         let aux = NSApp.windows.first(where: { w in
-            guard w.isVisible, let v = w.contentView, w !== mainWindow() else { return false }
+            guard w.isVisible, w.contentView != nil, w !== mainWindow() else { return false }
             if let needle = classNameContains { return w.className.lowercased().contains(needle) || (w.sheetParent != nil && needle == "sheet") }
             return w.sheetParent != nil || w.className.lowercased().contains("popover")
         })
@@ -704,3 +705,4 @@ extension AudioDecoder {
         return out
     }
 }
+#endif

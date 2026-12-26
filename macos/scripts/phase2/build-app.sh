@@ -9,6 +9,11 @@ RES="$NATIVE/Resources"
 SRC_RES="$NATIVE/Sources/GoftarKit/Resources"
 APP="$ROOT/build/Goftar Studio.app"
 CONFIG="${GOFTAR_BUILD_CONFIG:-release}"
+REVIEW="${GOFTAR_REVIEW:-1}"
+if [ "$REVIEW" = 0 ]; then
+  # Keep a check of the normal target separate from the owner's development app.
+  APP="$ROOT/build/phase4/standard/Goftar Studio.app"
+fi
 
 echo "==> Preparing the local media reader"
 MEDIA="$ROOT/build/media-libraries"
@@ -21,7 +26,11 @@ fi
 
 echo "==> Building GoftarStudio ($CONFIG)"
 cd "$NATIVE"
-swift build -c "$CONFIG" --product GoftarStudio
+if [ "$REVIEW" = 1 ]; then
+  swift build -c "$CONFIG" --product GoftarStudio -Xswiftc -DGOFTAR_REVIEW
+else
+  swift build -c "$CONFIG" --product GoftarStudio
+fi
 BIN="$NATIVE/.build/$CONFIG/GoftarStudio"
 [ -x "$BIN" ] || { echo "missing binary: $BIN" >&2; exit 1; }
 
@@ -38,6 +47,13 @@ codesign --verify --strict "$APP/Contents/Helpers/GoftarMedia"
 # The assembled app reads only its main bundle. SwiftPM resources remain for the CLI.
 cp "$SRC_RES/Localizable.json" "$APP/Contents/Resources/Localizable.json"
 cp "$SRC_RES/catalog.json" "$APP/Contents/Resources/catalog.json"
+
+# Only the approved bitmaps ship. Masters, preview, manifests and catalogues
+# are design inputs and stay outside the bundle.
+ART="$APP/Contents/Resources/GoftarArt"
+mkdir -p "$ART"
+cp "$RES/GoftarArt/"Goftar*.png "$ART/"
+(cd "$ART" && test "$(ls -1 | wc -l | tr -d ' ')" = 32 && shasum -a 256 -c "$RES/GoftarArt.sha256" >/dev/null)
 
 # Bundled fonts (Vazirmatn, SIL OFL 1.1)
 cp "$RES/Fonts/"*.ttf "$APP/Contents/Resources/Fonts/"

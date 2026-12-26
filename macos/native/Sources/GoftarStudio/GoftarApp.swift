@@ -36,6 +36,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
+        #if GOFTAR_REVIEW
+        // Only explicitly isolated runs may seed sample data or exercise destructive tests.
+        guard let support = ProcessInfo.processInfo.environment["GOFTAR_SUPPORT_DIR"], !support.isEmpty else { return }
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
             let dir = args[i + 1]
@@ -48,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { @MainActor in await SnapshotRunner.selfTest() }
             }
         }
+        #endif
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

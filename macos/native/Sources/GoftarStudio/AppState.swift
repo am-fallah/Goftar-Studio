@@ -12,10 +12,10 @@ enum Screen: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .live: return "mic"
-        case .media: return "film"
-        case .studio: return "waveform"
-        case .library: return "square.stack"
-        case .models: return "shippingbox"
+        case .media: return "play.rectangle.on.rectangle"
+        case .studio: return "text.alignleft"
+        case .library: return "books.vertical"
+        case .models: return "square.stack.3d.up"
         case .settings: return "gearshape"
         }
     }
@@ -276,6 +276,11 @@ final class AppState: ObservableObject {
     }
 
     func go(_ target: Screen) {
+        if screen == .studio && target != .studio {
+            flushSave()
+            guard saveState != "error" else { return }
+            focusMode = false
+        }
         screen = target
         lastScreenForUI = target
         uiState.lastScreen = target.rawValue
@@ -342,6 +347,8 @@ final class AppState: ObservableObject {
     }
 
     func refreshProjects() {
+        flushSave()
+        guard saveState != "error" else { return }
         do { projects = try projectStore.all() } catch { errorMessage = error.localizedDescription }
         if let id = selectedProjectID, !projects.contains(where: { $0.id == id }) { selectedProjectID = nil }
     }
@@ -451,7 +458,7 @@ final class AppState: ObservableObject {
 
     func flushSave() {
         saveTask?.cancel()
-        if saveState == "saving" { saveSelectedProject() }
+        if saveState == "saving" || saveState == "error" { saveSelectedProject() }
     }
 
     func duplicateProject(_ id: String) {

@@ -42,12 +42,20 @@ struct StudioView: View {
                         }
                     }
                 } else {
-                    EmptyStateView(
-                        icon: "waveform", title: app.t("studio.untitled"),
-                        bodyText: app.t("studio.emptyBody"),
-                        actionTitle: app.t("library.newRecording"),
-                        action: { app.go(.live); app.beginNewLiveRecording() }
-                    )
+                    EmptyWorkspace(art: .transcriptEmpty, title: app.t("studio.emptyTitle"),
+                                   detail: app.t("studio.noSelection")) {
+                        HStack(spacing: 10) {
+                            Button(app.t("studio.new")) { app.newEmptyTranscript() }
+                                .buttonStyle(CarbonButtonStyle(variant: .primary))
+                            if app.projects.isEmpty {
+                                Button(app.t("library.importMedia")) { app.importPanel() }
+                                    .buttonStyle(CarbonButtonStyle())
+                            } else {
+                                Button(app.t("studio.chooseProject")) { app.go(.library) }
+                                    .buttonStyle(CarbonButtonStyle())
+                            }
+                        }
+                    }
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -80,7 +88,7 @@ struct StudioView: View {
             if let p = app.selectedProject {
                 Text(p.name).font(app.font(14.5, .semibold)).foregroundStyle(theme.text).lineLimit(1).truncationMode(.middle)
             } else {
-                Text(app.t("studio.transcript")).font(app.font(14.5, .semibold)).foregroundStyle(theme.text).lineLimit(1)
+                Text(app.t("nav.studio")).font(app.font(16, .semibold)).foregroundStyle(theme.text).lineLimit(1)
             }
             Spacer(minLength: 8)
             if let p = app.selectedProject {
@@ -133,8 +141,8 @@ struct StudioView: View {
             }
         }
         .padding(.horizontal, 16)
-        .frame(height: 46)
-        .background(theme.sidebar.opacity(0.55))
+        .frame(height: 52)
+        .background(theme.content)
         .overlay(alignment: .bottom) { Hairline() }
     }
 
