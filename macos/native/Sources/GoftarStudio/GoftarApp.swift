@@ -151,7 +151,7 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button(app.t("live.new")) { app.go(.live); app.beginNewLiveRecording() }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(app.liveStatus.isActive || app.liveSaving)
+                .disabled(app.liveStatus.isActive || app.liveSaving || app.modelsInTransition)
             Button("Import Audio or Video…") { app.importPanel() }
                 .keyboardShortcut("o", modifiers: .command)
             Button(app.tOr("library.importBackup", "Import Transcript Backup…", "ورود پشتیبان متن…")) { app.importBackupPanel() }
@@ -217,9 +217,10 @@ struct AppCommands: Commands {
         CommandMenu(app.t("models.title")) {
             Button(app.t("models.checkUpdates")) { app.go(.models); app.checkModelUpdates() }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
-            Button(app.t("models.importLocal")) { app.importModelPanel() }
+                .disabled(app.checkingUpdates || app.modelsInTransition)
+            Button(app.t("models.importLocal")) { app.importModelPanel() }.disabled(!app.canChangeModels)
             Divider()
-            Button(app.t("models.verify")) { app.verifyAllInstalled() }
+            Button(app.t("models.verify")) { app.verifyAllInstalled() }.disabled(!app.canChangeModels)
         }
         CommandGroup(replacing: .help) {
             Button("TinyASR on GitHub") { NSWorkspace.shared.open(URL(string: AppInfo.upstreamRepo)!) }

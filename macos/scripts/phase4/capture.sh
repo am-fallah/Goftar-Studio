@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 MODE="${1:-phase4-live}"
 case "$MODE" in
-    phase4-live|phase4-surfaces|phase4-metrics|waves|wave-stills|motion|phase3) ;;
+    phase4-live|phase4-models|phase4-surfaces|phase4-metrics|waves|wave-stills|motion|phase3) ;;
     *) echo "Unknown capture mode $MODE" >&2; exit 2 ;;
 esac
 WORK="$ROOT/build/phase4"

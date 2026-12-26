@@ -141,7 +141,9 @@ final class AppState: ObservableObject {
 
     @Published var installedModels: [InstalledModel] = []
     @Published var updateCache: UpdateCache? = nil
-    @Published var selectedModelID: String? = "fa"
+    @Published var selectedModelID: String?
+    @Published var offlineModelID: String?
+    @Published var modelDecision: ModelDecision?
     @Published var modelSearch = ""
     @Published var checkingUpdates = false
     @Published var installingModelID: String?
@@ -152,6 +154,7 @@ final class AppState: ObservableObject {
     @Published var storageModelsBytes: Int64 = 0
     @Published var storageProjectsBytes: Int64 = 0
     @Published var modelsProvisioning = true
+    @Published var reloadingModels = false
     @Published var diagnosticReport = ""
     @Published var engineLoaded: [String] = []
 
@@ -233,13 +236,14 @@ final class AppState: ObservableObject {
         if screen == .studio && selectedProjectID == nil { screen = .live }
         Task { [weak self] in
             guard let self = self else { return }
-            try? AppPaths.ensure()
-            do { _ = try self.store.provisionBundledIfNeeded() } catch { self.errorMessage = error.localizedDescription }
+            do {
+                let store = self.store
+                _ = try await Task.detached(priority: .userInitiated) { try store.provisionBundledIfNeeded() }.value
+            } catch { self.errorMessage = error.localizedDescription }
             self.modelsProvisioning = false
             self.refreshModels()
-            self.engineLoaded = self.engine.loadedModelIDs()
+            await self.refreshDiagnostics()
         }
-        Task { await refreshDiagnostics() }
     }
 
     // MARK: Localisation & appearance helpers
@@ -302,8 +306,7 @@ final class AppState: ObservableObject {
         uiState.selectedProjectId = selectedProjectID
         UIStateStore.save(uiState)
         if target == .library { refreshProjects() }
-        if target == .models { refreshModels(); Task { await refreshDiagnostics() } }
-        if target == .settings { refreshStorageStats(); Task { await refreshDiagnostics() } }
+        if target == .settings { refreshStorageStats() }
     }
 
     /// App setting or the system-wide Reduce Motion accessibility preference.
@@ -944,8 +947,9 @@ final class AppState: ObservableObject {
                 j.selectedStreamID = decoded.streamIndex
                 j.status = .detecting; j.progress = 0.07; j.detail = self.t("media.detecting")
             }
-            var waitedProvision = 0
-            while modelsProvisioning && waitedProvision < 100 && !token.isCancelled { try? await Task.sleep(nanoseconds: 100_000_000); waitedProvision += 1 }
+            while modelsInTransition && !token.isCancelled {
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
             guard !token.isCancelled else { return }
             if installedModels.isEmpty { refreshModels() }
             var modelId = job.modelId.isEmpty ? settings.lastModel : job.modelId
@@ -1080,173 +1084,6 @@ final class AppState: ObservableObject {
     }
 
     var activeJobCount: Int { jobs.filter { $0.status.isActive || $0.status == .queued }.count }
-
-    // MARK: Models
-
-    func refreshModels() {
-        installedModels = store.installedModels()
-        updateCache = store.loadUpdateCache()
-        if let sel = selectedModelID, installedModels.contains(where: { $0.id == sel }) || Catalog.shared.model(sel) != nil { /* keep */ } else { selectedModelID = installedModels.first?.id ?? "fa" }
-        if selectedModelID == nil { selectedModelID = installedModels.first?.id ?? "fa" }
-        storageModelsBytes = AppPaths.directorySize(AppPaths.modelsDir)
-        engineLoaded = engine.loadedModelIDs()
-    }
-
-    func refreshStorageStats() {
-        storageModelsBytes = AppPaths.directorySize(AppPaths.modelsDir)
-        storageProjectsBytes = AppPaths.directorySize(AppPaths.projectsDir) + (AppPaths.directorySize(AppPaths.supportDir) - storageModelsBytes > 0 ? 0 : 0)
-        // Project data lives in goftar.sqlite (WAL), media in media/; report both under Projects.
-        storageProjectsBytes = AppPaths.directorySize(AppPaths.mediaDir) + AppPaths.directorySize(AppPaths.projectsDir) + ((try? FileManager.default.attributesOfItem(atPath: AppPaths.databaseURL.path)[.size] as? NSNumber)?.int64Value ?? 0) + ((try? FileManager.default.attributesOfItem(atPath: AppPaths.databaseURL.path + "-wal")[.size] as? NSNumber)?.int64Value ?? 0)
-    }
-
-    func installedModel(_ id: String) -> InstalledModel? { installedModels.first { $0.id == id } }
-    func catalogModel(_ id: String) -> CatalogModel? { Catalog.shared.model(id) }
-    func updateStatus(for installed: InstalledModel) -> ModelUpdateStatus { store.updateStatus(for: installed, cache: updateCache) }
-
-    var availableModels: [CatalogModel] {
-        let q = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let installed = Set(installedModels.map { $0.id })
-        return Catalog.shared.models.filter { m in
-            guard !installed.contains(m.id) else { return false }
-            guard !q.isEmpty else { return true }
-            if m.id.lowercased().contains(q) || m.nameEn.lowercased().contains(q) || m.nameNative.lowercased().contains(q) { return true }
-            return m.langs.contains { $0.en.lowercased().contains(q) || $0.code.lowercased().contains(q) || $0.native.contains(q) }
-        }
-    }
-
-    var filteredInstalled: [InstalledModel] {
-        let q = modelSearch.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !q.isEmpty else { return installedModels }
-        return installedModels.filter { m in
-            guard let c = m.model else { return m.id.contains(q) }
-            return m.id.lowercased().contains(q) || c.nameEn.lowercased().contains(q) || c.nameNative.contains(q) || c.langs.contains { $0.en.lowercased().contains(q) || $0.code.contains(q) }
-        }
-    }
-
-    func modelDisplayName(_ id: String) -> String {
-        guard let c = Catalog.shared.model(id) else { return id }
-        return settings.uiLanguage == .fa && !c.nameNative.isEmpty ? "\(c.nameNative) (\(c.nameEn))" : c.nameEn
-    }
-
-    func name(for model: CatalogModel) -> String {
-        settings.uiLanguage == .fa && !model.nameNative.isEmpty ? model.nameNative : model.nameEn
-    }
-
-    private func stageLabel(_ stage: InstallStage) -> String {
-        switch stage {
-        case .downloading: return t("models.downloading")
-        case .verifying: return t("models.verifying")
-        case .decompressing, .validating, .activating: return t("models.installing")
-        case .done: return tOr("models.installedDoneShort", "Installed", "نصب شد")
-        }
-    }
-
-    private func progressReporter() -> ClosureProgress {
-        ClosureProgress { [weak self] stage, fraction, _ in
-            Task { @MainActor [weak self] in
-                self?.installStage = self?.stageLabel(stage) ?? ""
-                self?.installFraction = fraction
-            }
-        }
-    }
-
-    func checkModelUpdates() {
-        guard !checkingUpdates, installingModelID == nil else { return }
-        checkingUpdates = true
-        Task {
-            defer { checkingUpdates = false }
-            do {
-                let cache = try await store.checkForUpdates()
-                updateCache = cache
-                refreshModels()
-                let statuses = installedModels.map { store.updateStatus(for: $0, cache: cache).state }
-                if statuses.allSatisfy({ $0 == .upToDate }) { showToast(t("models.allCurrent")) } else if statuses.contains(.updateAvailable) { showToast(t("models.updateAvailable")) }
-            } catch { errorMessage = error.localizedDescription }
-        }
-    }
-
-    func installOrUpdateModel(_ id: String) {
-        guard installingModelID == nil else { return }
-        guard catalogModel(id) != nil else { return }
-        installingModelID = id; installStage = t("models.checking"); installFraction = 0
-        let progress = progressReporter()
-        Task {
-            defer { installingModelID = nil; installStage = ""; installFraction = 0 }
-            do {
-                let cache: UpdateCache
-                if let existing = updateCache, existing.packs[id] != nil {
-                    cache = existing
-                } else {
-                    installStage = t("models.checking")
-                    cache = try await store.checkForUpdates()
-                    updateCache = cache
-                }
-                _ = try await store.downloadUpdate(id: id, cache: cache, progress: progress)
-                await engine.unloadModel(id)
-                refreshModels()
-                showToast(t("models.installedToast", ["name": modelDisplayName(id)]))
-            } catch { errorMessage = error.localizedDescription }
-        }
-    }
-
-    func importModelFile(_ id: String, url: URL) {
-        guard installingModelID == nil else { return }
-        installingModelID = id; installStage = tOr("models.importing", "Importing…", "در حال وارد کردن…"); installFraction = 0.2
-        let progress = progressReporter()
-        Task {
-            defer { installingModelID = nil; installStage = ""; installFraction = 0 }
-            do {
-                let meta = try await Task.detached(priority: .userInitiated) { try self.store.importLocal(id: id, fileURL: url, progress: progress) }.value
-                await engine.unloadModel(id)
-                refreshModels()
-                showToast(meta.catalogVerified ? t("models.imported") : t("models.unverified"))
-            } catch { errorMessage = error.localizedDescription }
-        }
-    }
-
-    func verifyModel(_ id: String) {
-        guard !verifyingIDs.contains(id) else { return }
-        verifyingIDs.insert(id)
-        Task {
-            defer { verifyingIDs.remove(id) }
-            do {
-                let v = try await Task.detached(priority: .userInitiated) { try self.store.verify(id) }.value
-                verifications[id] = v
-                if v.ok { showToast(t("models.verified")) } else { errorMessage = t("models.verifyFailedBody") + "\n" + v.detail + "\n" + v.actual }
-            } catch { errorMessage = error.localizedDescription }
-        }
-    }
-
-    func rollbackModel(_ id: String) {
-        Task {
-            do {
-                _ = try store.rollback(id)
-                await engine.unloadModel(id)
-                refreshModels()
-                showToast(t("models.rollbackDone"))
-            } catch { errorMessage = error.localizedDescription }
-        }
-    }
-
-    func removeModel(_ id: String) {
-        Task {
-            do {
-                try store.remove(id)
-                await engine.unloadModel(id)
-                refreshModels()
-                showToast(t("models.removedToast", ["name": modelDisplayName(id)]))
-            } catch { errorMessage = error.localizedDescription }
-        }
-    }
-
-    func clearCaches() {
-        let fm = FileManager.default
-        try? fm.removeItem(at: AppPaths.stagingDir)
-        try? AppPaths.ensure()
-        // Only remove orphaned update temp files, never model backups.
-        refreshStorageStats()
-        showToast(t("settings.cacheCleared"))
-    }
 
     // MARK: Diagnostics
 

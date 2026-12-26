@@ -39,6 +39,7 @@ extension AppState {
     }
 
     func importModelPanel(for id: String? = nil) {
+        guard canChangeModels else { return }
         let panel = NSOpenPanel()
         panel.title = t("models.importDialog")
         panel.prompt = t("models.chooseFile")
@@ -79,7 +80,8 @@ extension AppState {
     }
 
     func verifyAllInstalled() {
-        for m in installedModels { verifyModel(m.id) }
+        guard canChangeModels else { return }
+        for m in installedModels { verifyModel(m.id, select: false) }
     }
 
     func captureStopOnQuit() {

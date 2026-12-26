@@ -80,6 +80,6 @@ struct SpeechControls: View {
                 .pickerStyle(.inline)
             }
         }
-        .disabled(app.modelsProvisioning)
+        .disabled(app.modelsInTransition)
     }
 }

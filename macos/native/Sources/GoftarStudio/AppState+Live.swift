@@ -83,7 +83,7 @@ extension AppState {
     }
 
     func beginNewLiveRecording() {
-        guard !liveStatus.isActive, !liveSaving, !modelsProvisioning else { return }
+        guard !liveStatus.isActive, !liveSaving, !modelsInTransition else { return }
         if hasPendingTake {
             pendingTakeAction = .startRecording
             return

@@ -50,7 +50,12 @@ final class PhaseFourChecks {
             try qa.check(LegalTexts.items.allSatisfy { LegalTexts.text($0.file).count > 300 }, "All bundled licence texts are readable")
             app.applySettings { $0.uiLanguage = .en; $0.theme = .light; $0.reduceMotion = true }
             await qa.size()
-            if mode == "phase4-live" || mode == "phase4" { try await qa.live() }
+            switch mode {
+            case "phase4-live": try await qa.live()
+            case "phase4-models": try await qa.models()
+            case "phase4-surfaces": try await qa.surfaces()
+            default: throw EngineError("Unknown review check")
+            }
             app.transcriptPasteboard.releaseGlobally()
             let evidence: [String: Any] = ["passed": qa.checks.count, "checks": qa.checks, "windows": qa.screens,
                 "mode": mode, "input": "local files and fixture PCM", "microphoneActivated": false,

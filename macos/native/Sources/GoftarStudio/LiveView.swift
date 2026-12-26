@@ -116,7 +116,7 @@ struct LiveView: View {
                 .padding(.horizontal, 12).frame(height: 25)
             }
             .buttonStyle(CarbonButtonStyle(variant: .primary))
-            .disabled(app.modelsProvisioning)
+            .disabled(app.modelsInTransition)
         }
         .padding(.horizontal, 20)
         .padding(.bottom, compact ? 8 : 32)

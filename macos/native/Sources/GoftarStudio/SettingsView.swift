@@ -354,8 +354,8 @@ struct SettingsView: View {
             }
             Text(app.t("settings.threadsNote")).font(app.font(11.5)).foregroundStyle(theme.text3).fixedSize(horizontal: false, vertical: true)
             Button(app.tOr("settings.reloadEngine", "Apply thread changes now", "اعمال تغییرات رشته‌ها همین حالا")) {
-                Task { await app.reloadEngineSettings(); app.showToast(app.t("studio.saved")); await app.refreshDiagnostics() }
-            }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                Task { await app.reloadEngineSettings() }
+            }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true)).disabled(!app.canChangeModels)
         }
     }
 
@@ -377,7 +377,7 @@ struct SettingsView: View {
             HStack(spacing: 8) {
                 Button(app.t("settings.showFolder")) { NSWorkspace.shared.open(AppPaths.supportDir) }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
                 Button(app.t("settings.exportAll")) { app.exportAllProjects() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true)).disabled(app.projects.isEmpty)
-                Button(app.t("settings.clearCache")) { app.clearCaches(); app.refreshStorageStats() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
+                Button(app.t("settings.clearCache")) { app.clearCaches() }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true)).disabled(!app.canChangeModels)
             }
             Text(app.t("settings.clearCacheNote")).font(app.font(11.5)).foregroundStyle(theme.text3).fixedSize(horizontal: false, vertical: true)
         }
@@ -552,10 +552,17 @@ extension AppState {
     func importAVFoundationIfNeeded() {}
     func reloadEngineSettings() async {
         // Applies thread/memory changes by reloading the packs that are already resident.
+        guard canChangeModels else { return }
+        reloadingModels = true
+        defer { reloadingModels = false }
         let ids = engine.loadedModelIDs()
         await engine.unloadAll()
-        for id in ids { _ = try? await engine.loadModel(id) }
+        do {
+            for id in ids { _ = try await engine.loadModel(id) }
+            showToast(t("studio.saved"))
+        } catch { errorMessage = error.localizedDescription }
         engineLoaded = engine.loadedModelIDs()
+        await refreshDiagnostics()
     }
     func exportAllProjects() {
         let panel = NSOpenPanel()
