@@ -140,6 +140,18 @@ public enum Subtitles {
         // Normalize durations and overlap.
         let minDur = max(0.2, settings.minDuration)
         let hold = max(0, settings.hold)
+        if segments.allSatisfy({ $0.start == 0 && $0.end == 0 }) {
+            // Typed drafts have no audio clock. Give their editable captions
+            // consecutive reading intervals, without inventing word timestamps.
+            var cursor = 0.0
+            for i in raw.indices {
+                let read = min(maxDuration, max(minDur, Double(raw[i].text.count) / 15 + hold))
+                raw[i].start = cursor
+                cursor += read
+                raw[i].end = cursor
+            }
+            return raw
+        }
         var out: [Cue] = []
         for i in raw.indices {
             var c = raw[i]
@@ -164,10 +176,7 @@ public enum Subtitles {
     }
 
     public static func formatTimestamp(_ seconds: Double, separator: Character) -> String {
-        let total = max(0, seconds)
-        let ms = min(999, Int((total * 1000).rounded())) % 1000
-        let whole = Int((total * 1000).rounded()) / 1000
-        return String(format: "%02d:%02d:%02d", whole / 3600, (whole % 3600) / 60, whole % 60) + String(separator) + String(format: "%03d", ms)
+        timestampString(seconds, separator: separator, hours: true)
     }
 
     private static func sanitize(_ text: String) -> String {
@@ -216,7 +225,7 @@ public enum Exporters {
     static func exportCues(_ project: Project, _ o: ExportOptions) -> [Cue] {
         let segs = exportSegments(project, o)
         let base: [Cue]
-        if !o.original, let custom = project.cues, !custom.isEmpty { base = custom } else { base = Subtitles.buildCues(segs, settings: project.cueSettings) }
+        if !o.original, let custom = project.cues { base = custom } else { base = Subtitles.buildCues(segs, settings: project.cueSettings) }
         return base.map { var c = $0; c.text = style(c.text, o); return c }
     }
 

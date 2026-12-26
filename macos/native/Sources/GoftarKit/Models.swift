@@ -160,7 +160,10 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     }
 
     public var wordCount: Int {
-        segments.reduce(0) { $0 + $1.words.filter { !$0.isBreak }.count }
+        segments.reduce(0) { count, segment in
+            let words = segment.words.lazy.filter { !$0.isBreak }.count
+            return count + (words > 0 ? words : segment.text.split(whereSeparator: \.isWhitespace).count)
+        }
     }
 }
 
@@ -300,23 +303,24 @@ public func formatTimed(_ seconds: Double) -> String {
     return String(format: "%02d:%02d", m, s)
 }
 
+// Round the entire timestamp once. A fractional carry must also advance
+// seconds, minutes and hours in the editor, clipboard and file serializers.
+func timestampString(_ seconds: Double, separator: Character, hours: Bool) -> String {
+    let safe = seconds.isFinite && seconds <= Double(Int.max / 1001) ? max(0, seconds) : 0
+    let milliseconds = Int((safe * 1_000).rounded())
+    let whole = milliseconds / 1_000
+    let minutes = hours ? (whole / 60) % 60 : whole / 60
+    let prefix = hours ? String(format: "%02ld:", whole / 3600) : ""
+    return prefix + String(format: "%02ld:%02ld", minutes, whole % 60)
+        + String(separator) + String(format: "%03ld", milliseconds % 1_000)
+}
+
 public func formatTimestamp(_ seconds: Double, separator: Character) -> String {
-    let total = max(0, seconds)
-    let ms = Int((total * 1000).rounded()) % 1000
-    let whole = Int(total)
-    let h = whole / 3600
-    let m = (whole % 3600) / 60
-    let s = whole % 60
-    return String(format: "%02d:%02d:%02d", h, m, s) + String(separator) + String(format: "%03d", ms)
+    timestampString(seconds, separator: separator, hours: true)
 }
 
 public func formatTimestampShort(_ seconds: Double, separator: Character) -> String {
-    let total = max(0, seconds)
-    let ms = Int((total * 1000).rounded()) % 1000
-    let whole = Int(total)
-    let m = whole / 60
-    let s = whole % 60
-    return String(format: "%02d:%02d", m, s) + String(separator) + String(format: "%03d", ms)
+    timestampString(seconds, separator: separator, hours: false)
 }
 
 public func formatSizeMB(_ bytes: Int64) -> String {

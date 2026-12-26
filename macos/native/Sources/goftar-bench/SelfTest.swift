@@ -316,6 +316,34 @@ extension SelfTest {
         let md = TranscriptClipboard.render(project: p, kind: .markdown)
         try check(md.contains("# ") && md.contains("**گوینده ۱** سلام\u{200C}دنیا"), "copy: Markdown reuses exporter with bold speaker")
 
+        // Expected literal times are independent of all Goftar formatters.
+        var precise = Project(name: "Timeline", kind: .audio, sourceName: "", duration: 3602,
+            segments: [Segment(start: 2.024, end: 4.51, text: "One", words: [], paraBreakBefore: true)])
+        precise.cues = [Cue(start: 0.18, end: 1.42, text: "Test"),
+                        Cue(start: 2.0237837837837835, end: 4.51, text: "One")]
+        let preciseSRT = TranscriptClipboard.render(project: precise, kind: .srt)
+        try check(preciseSRT.contains("00:00:00,180 --> 00:00:01,420") &&
+                  preciseSRT.contains("00:00:02,024 --> 00:00:04,510"), "Exact SRT milliseconds after one second")
+        try check(TranscriptClipboard.render(project: precise, kind: .vtt).contains("00:00:02.024 --> 00:00:04.510"),
+                  "Exact WebVTT milliseconds")
+        try check(TranscriptClipboard.render(project: precise, kind: .sbv).contains("0:00:02.024,0:00:04.510"),
+                  "Exact SBV milliseconds")
+        var csv = ExportOptions()
+        csv.format = .csv
+        csv.timestamps = true
+        let formatted = Exporters.render(precise, csv)
+        try check(formatted.contains("00:00:02.024") && formatted.contains("00:00:04.510"), "Exact CSV milliseconds")
+        try check(Subtitles.formatTimestamp(3599.9998, separator: ",") == "01:00:00,000" &&
+                  formatTimestamp(59.9998, separator: ".") == "00:01:00.000" &&
+                  formatTimestampShort(61.125, separator: ".") == "01:01.125", "Consistent editor and exporter carry")
+        try check(precise.wordCount == 1, "Untokenized paragraphs count their displayed words")
+        precise.cues = []
+        try check(!TranscriptClipboard.render(project: precise, kind: .srt).contains("-->"), "Deleted captions stay deleted")
+        let manual = Segment(start: 0, end: 0, text: "متن", words: [], paraBreakBefore: true)
+        let estimated = Subtitles.buildCues([manual, manual], settings: CueSettings())
+        try check(estimated.count == 2 && estimated[1].start >= estimated[0].end && estimated[1].end > estimated[1].start,
+                  "Untimed captions receive editable, consecutive reading intervals")
+
         // Subtitle copy equals the exporter serializers and keeps custom cues for the full transcript.
         for kind in [TranscriptCopyKind.srt, .vtt, .sbv] {
             let o = TranscriptClipboard.options(for: kind)
