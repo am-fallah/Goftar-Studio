@@ -24,4 +24,4 @@ cp "$SRC/LICENSE" "$OUT_PKG/LICENSE"
 
 echo "Built $OUT_LIB"
 lipo -info "$OUT_LIB"
-shasum -a 256 "$OUT_LIB" | tee "$OUT_PKG/libtinyasr.a.sha256"
+(cd "$OUT_PKG" && shasum -a 256 lib/libtinyasr.a) | tee "$OUT_PKG/libtinyasr.a.sha256"
