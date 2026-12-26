@@ -3,7 +3,7 @@
 // timings, Persian display normalization and Persian digits, plus a global cue offset.
 import Foundation
 
-public struct ExportOptions: Sendable {
+public struct ExportOptions: Sendable, Equatable {
     public var format: ExportFormat = .srt
     public var original: Bool = false
     public var timestamps: Bool = false

@@ -301,47 +301,6 @@ struct ToastView: View {
     }
 }
 
-// MARK: - Waveform
-
-/// Deterministic decorative waveform for a duration; live level is overlaid for recording.
-struct WaveformView: View {
-    var seed: Int = 7
-    var bars: Int = 120
-    var progress: Double? = nil
-    var live: [Float]? = nil
-    var level: Float? = nil
-    private var _theme = SwiftUI.Environment(\.theme)
-    private var theme: Theme { _theme.wrappedValue }
-
-    private func value(_ i: Int) -> Double {
-        if let l = live, !l.isEmpty { return Double(l[min(l.count - 1, i * l.count / max(1, bars))]) }
-        let x = Double(i) * 0.37 + Double(seed) * 1.137
-        let a = abs(sin(x) * 0.55 + sin(x * 0.23 + Double(seed)) * 0.3 + sin(x * 2.71) * 0.15)
-        return min(1, 0.12 + a * 0.88)
-    }
-
-    var body: some View {
-        Canvas { ctx, size in
-            let n = bars
-            let gap: CGFloat = 2.2
-            let w = max(1.5, (size.width - gap * CGFloat(n - 1)) / CGFloat(n))
-            for i in 0..<n {
-                let v = value(i)
-                let h = max(2.0, CGFloat(v) * size.height)
-                let rect = CGRect(x: CGFloat(i) * (w + gap), y: (size.height - h) / 2, width: w, height: h)
-                let played = progress.map { Double(i) / Double(n) <= $0 } ?? true
-                let color: Color
-                if live != nil {
-                    color = theme.accent.opacity(0.35 + 0.65 * v)
-                } else {
-                    color = played ? theme.accent.opacity(0.9) : theme.text3.opacity(0.42)
-                }
-                ctx.fill(Path(roundedRect: rect, cornerRadius: w / 2), with: .color(color))
-            }
-        }
-    }
-}
-
 // MARK: - Key-value rows (transcript inspector, about, etc.)
 
 struct InfoRow: View {

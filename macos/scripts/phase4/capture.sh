@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 MODE="${1:-phase4-live}"
 case "$MODE" in
-    phase4-live|phase4-settings|phase4-models|phase4-surfaces|phase4-metrics|waves|wave-stills|motion|phase3) ;;
+    phase4-live|phase4-studio|phase4-settings|phase4-models|phase4-surfaces|phase4-metrics|waves|wave-stills|motion|phase3) ;;
     *) echo "Unknown capture mode $MODE" >&2; exit 2 ;;
 esac
 WORK="$ROOT/build/phase4"
@@ -21,7 +21,7 @@ OUT="$GOFTAR_SUPPORT_DIR/Captures"
 mkdir -p "$HOME" "$TMPDIR" "$OUT"
 test -x "$APP"
 test -s "$GOFTAR_FIXTURE_DIR/audio/fa-scientists.wav"
-if [ "$MODE" = phase4-surfaces ]; then test -s "$GOFTAR_TEST_MEDIA/bilingual.mkv"; fi
+if [ "$MODE" = phase4-surfaces ] || [ "$MODE" = phase4-studio ]; then test -s "$GOFTAR_TEST_MEDIA/bilingual.mkv"; fi
 printf 'Captures are in %s\n' "$OUT"
 cd "$HOME"
 sandbox-exec -f "$ROOT/scripts/phase4/offline.sb" "$APP" --snapshot "$OUT" --snapshot-mode "$MODE" -ApplePersistenceIgnoreState YES

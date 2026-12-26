@@ -117,29 +117,6 @@ struct ParagraphCopyMenuItems: View {
     }
 }
 
-/// Hover-row copy icon that opens the same paragraph copy profiles as the context menu.
-struct ParagraphCopyIconButton: View {
-    private var _app = SwiftUI.EnvironmentObject<AppState>()
-    private var app: AppState { _app.wrappedValue }
-    let segmentID: String
-    var originalView: Bool = false
-
-    var body: some View {
-        Menu {
-            ParagraphCopyMenuItems(segmentID: segmentID, originalView: originalView, includeSelectionItems: false)
-        } label: {
-            CarbonIcon(name: "doc.on.doc", size: 11.5)
-                .frame(width: 24, height: 24)
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .help(app.t("common.copy"))
-        .accessibilityLabel(app.tOr("copy.paragraph", "Copy paragraph", "رونوشت پاراگراف"))
-    }
-}
-
 /// A single click always copies edited text without timestamps. The adjacent
 /// native menu retains every format and the Studio-only paragraph selection.
 struct TranscriptCopyMenuButton: View {
@@ -172,29 +149,5 @@ struct TranscriptCopyMenuButton: View {
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(theme.hairlineStrong, lineWidth: 0.8))
         .fixedSize()
         .disabled(app.outputProject == nil)
-    }
-}
-
-/// Full-width copy menu for the inspector column.
-struct InspectorCopyMenu: View {
-    private var _app = SwiftUI.EnvironmentObject<AppState>()
-    private var app: AppState { _app.wrappedValue }
-    private var _theme = SwiftUI.Environment(\.theme)
-    private var theme: Theme { _theme.wrappedValue }
-    var body: some View {
-        Menu {
-            TranscriptCopyMenuItems(scope: .full, includeSelectionItem: true)
-        } label: {
-            HStack(spacing: 7) {
-                CarbonIcon(name: "doc.on.doc", size: 12)
-                Text(app.tOr("copy.menu", "Copy", "رونوشت")).font(app.font(13, .medium))
-                Spacer()
-                CarbonIcon(name: "chevron.down", size: 9).foregroundStyle(theme.text3)
-            }
-            .frame(maxWidth: .infinity)
-        }
-        .menuStyle(.button)
-        .buttonStyle(CarbonButtonStyle(variant: .secondary, fullWidth: true))
-        .fixedSize(horizontal: false, vertical: true)
     }
 }

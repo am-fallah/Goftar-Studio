@@ -53,6 +53,7 @@ final class PhaseFourChecks {
             switch mode {
             case "phase4-live": try await qa.live()
             case "phase4-settings": try await qa.settings()
+            case "phase4-studio": try await qa.studio()
             case "phase4-models": try await qa.models()
             case "phase4-surfaces": try await qa.surfaces()
             default: throw EngineError("Unknown review check")

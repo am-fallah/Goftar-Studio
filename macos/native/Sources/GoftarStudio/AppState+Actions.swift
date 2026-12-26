@@ -62,7 +62,8 @@ extension AppState {
         let project = Project(
             name: t("studio.untitled"), createdAt: stamp, updatedAt: stamp, kind: .audio, sourceName: "", sourcePath: nil, mediaPath: nil,
             duration: 0, language: LanguageInfo(asr: nil, detected: nil, confidence: nil), modelId: "fa", quality: settings.defaultQuality,
-            refined: false, offset: 0, segments: [], cues: nil, cueSettings: settings.cueSettings, status: .ready, snippet: ""
+            refined: false, offset: 0, segments: [Segment(start: 0, end: 0, text: "", words: [], paraBreakBefore: true)],
+            cues: nil, cueSettings: settings.cueSettings, status: .ready, snippet: ""
         )
         do {
             try projectStore.save(project)
@@ -85,6 +86,7 @@ extension AppState {
 
     func captureStopOnQuit() {
         stopMediaOnQuit()
+        playback.close()
         capture.stop()
         Task { await engine.liveCancel() }
     }

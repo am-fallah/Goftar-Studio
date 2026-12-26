@@ -110,6 +110,7 @@ struct WindowConfigurator: NSViewRepresentable {
         let v = NSView()
         DispatchQueue.main.async {
             guard let w = v.window else { return }
+            AppDelegate.sharedState?.documentWindow = w
             w.title = "Goftar Studio"
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
@@ -183,9 +184,9 @@ struct AppCommands: Commands {
             Button(app.t("studio.findReplace")) { app.openFind(replace: true) }
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(app.selectedProject == nil)
-            Button("Replace All") { app.replaceAllInTranscript() }
+            Button(app.t("studio.replaceAll")) { app.replaceAllInTranscript() }
                 .keyboardShortcut("g", modifiers: [.command, .option])
-                .disabled(app.selectedProject == nil || app.findText.isEmpty)
+                .disabled(app.screen != .studio || app.selectedProject == nil || app.findText.isEmpty)
         }
         CommandGroup(after: .toolbar) {
             Button(app.sidebarCollapsed ? app.t("nav.expand") : app.t("nav.collapse")) { app.toggleSidebar() }

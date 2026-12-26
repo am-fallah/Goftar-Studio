@@ -194,6 +194,7 @@ final class AppState: ObservableObject {
     let store = ModelStore.shared
     let projectStore = ProjectStore.shared
     let capture = MicrophoneCapture()
+    let playback = StudioPlayback()
     private var uiState: PersistedUIState
     private var lastScreenForUI: Screen
 
@@ -316,8 +317,10 @@ final class AppState: ObservableObject {
     func go(_ target: Screen) {
         if screen == .studio && target != .studio {
             guard flushSave() else { return }
+            playback.close()
             focusMode = false
         }
+        if target == .studio, playback.projectID != selectedProjectID { playback.prepare(selectedProject) }
         screen = target
         lastScreenForUI = target
         uiState.lastScreen = target.rawValue
@@ -404,6 +407,7 @@ final class AppState: ObservableObject {
         selectedProjectID = id
         selectedSegmentID = nil
         selectedSegmentIDs = []
+        transcriptView = .edited
         studioTab = .transcript
         findOpen = false
         uiState.selectedProjectId = id
@@ -425,8 +429,12 @@ final class AppState: ObservableObject {
         scheduleSave(debounce: debounce)
     }
 
+    // Keep edits on the hosting document window even when a popover, the
+    // comparison window or another application is temporarily key.
+    weak var documentWindow: NSWindow?
     private var windowUndoManager: UndoManager? {
-        NSApp?.keyWindow?.undoManager ?? NSApp?.mainWindow?.undoManager
+        if screen == .studio, let documentWindow { return documentWindow.undoManager }
+        return NSApp?.keyWindow?.undoManager ?? NSApp?.mainWindow?.undoManager ?? documentWindow?.undoManager
     }
 
     private func registerUndo(previous: Project, key: String, actionName: String) {
@@ -549,15 +557,27 @@ final class AppState: ObservableObject {
 
     // MARK: Studio editing helpers
 
+    func addBlankParagraph() {
+        transcriptView = .edited
+        updateSelectedProject(undoKey: "emptyParagraph", actionName: t("studio.beginText")) { p in
+            guard p.segments.isEmpty else { return }
+            p.segments = [Segment(start: 0, end: 0, text: "", words: [], paraBreakBefore: true)]
+        }
+    }
+
     func updateSegment(_ segmentID: String, text: String) {
         updateSelectedProject { p in
             guard let i = p.segments.firstIndex(where: { $0.id == segmentID }) else { return }
             var seg = p.segments[i]
             if seg.text == text { return }
-            seg = updateSegmentText(seg, newText: text)
+            // Keep the text view's exact selection model, including trailing spaces
+            // and newlines still being typed. Normalize only for timed word tokens.
+            seg.text = text
+            seg.edited = text != seg.originalText
+            seg.words = redistributeWords(text, start: seg.start, end: max(seg.end, seg.start))
+            seg.timing = seg.edited ? "approx" : "exact"
             p.segments[i] = seg
             p.snippet = makeSnippet(p.segments)
-            if let cues = p.cues { p.cues = cues } // custom cues kept unless reset; text edits don't destroy cue list
         }
     }
 
@@ -598,7 +618,13 @@ final class AppState: ObservableObject {
             let seg = p.segments[i]
             let words = cleanWords(seg.words)
             guard words.count >= 2 else { return }
-            let mid = words.count / 2
+            let cursor = playback.seconds
+            let mid: Int
+            if playback.projectID == p.id, cursor > seg.start, cursor < seg.end {
+                mid = (1..<words.count).min { abs(words[$0].start - cursor) < abs(words[$1].start - cursor) } ?? words.count / 2
+            } else {
+                mid = words.count / 2
+            }
             let leftWords = Array(words[0..<mid]), rightWords = Array(words[mid...])
             let leftText = wordsJoined(leftWords), rightText = wordsJoined(rightWords)
             let leftEnd = leftWords.last?.end ?? seg.start
@@ -618,8 +644,8 @@ final class AppState: ObservableObject {
         guard !needle.isEmpty else { return }
         let replacement = replaceText
         updateSelectedProject(debounce: false, undoKey: "replaceAll-\(UUID().uuidString)", actionName: t("studio.replaceAll")) { p in
-            for i in p.segments.indices where p.segments[i].text.contains(needle) {
-                let newText = p.segments[i].text.replacingOccurrences(of: needle, with: replacement)
+            for i in p.segments.indices where p.segments[i].text.range(of: needle, options: .caseInsensitive) != nil {
+                let newText = p.segments[i].text.replacingOccurrences(of: needle, with: replacement, options: .caseInsensitive)
                 p.segments[i] = updateSegmentText(p.segments[i], newText: newText)
             }
             p.snippet = makeSnippet(p.segments)
@@ -629,17 +655,21 @@ final class AppState: ObservableObject {
 
     // MARK: Subtitle cues
 
-    func autoCues(for p: Project) -> [Cue] {
-        Subtitles.buildCues(p.segments, settings: p.cueSettings)
+    private func autoCues(for p: Project) -> [Cue] {
+        // Until the first edit, the view and the command each generate cues.
+        // Match their identities without mutating or storing the automatic list.
+        var generated = Subtitles.buildCues(p.segments, settings: p.cueSettings)
+        for i in generated.indices { generated[i].id = "automatic-\(p.id)-\(i)" }
+        return generated
     }
 
     var currentCues: [Cue] {
         guard let p = selectedProject else { return [] }
-        return p.cues ?? Subtitles.buildCues(p.segments, settings: p.cueSettings)
+        return p.cues ?? autoCues(for: p)
     }
 
     private func materializeCues(_ p: inout Project) {
-        if p.cues == nil { p.cues = Subtitles.buildCues(p.segments, settings: p.cueSettings) }
+        if p.cues == nil { p.cues = autoCues(for: p) }
     }
 
     func updateCueText(_ cueID: String, text: String) {
@@ -683,8 +713,7 @@ final class AppState: ObservableObject {
     func setSpeaker(_ segmentID: String, speaker: String) {
         updateSelectedProject(undoKey: "speaker-\(segmentID)", actionName: t("studio.speaker")) { p in
             guard let i = p.segments.firstIndex(where: { $0.id == segmentID }) else { return }
-            let trimmed = speaker.trimmingCharacters(in: .whitespacesAndNewlines)
-            p.segments[i].speaker = trimmed.isEmpty ? nil : trimmed
+            p.segments[i].speaker = speaker.isEmpty ? nil : speaker
         }
     }
 
@@ -814,10 +843,10 @@ final class AppState: ObservableObject {
 
     /// Copies the Export sheet preview using the sheet's chosen format and options.
     @discardableResult
-    func copyExportText() -> Bool {
-        guard let r = renderSelectedExport() else { return false }
+    func copyExportText(rendered: String? = nil) -> Bool {
+        guard let text = rendered ?? renderSelectedExport()?.text, !text.isEmpty else { return false }
         transcriptPasteboard.clearContents()
-        guard transcriptPasteboard.setString(r.text, forType: .string) else { return false }
+        guard transcriptPasteboard.setString(text, forType: .string) else { return false }
         showToast(tOr("copy.done.export", "Copied using export settings", "با تنظیمات خروجی رونوشت شد"))
         return true
     }
@@ -892,13 +921,18 @@ final class AppState: ObservableObject {
 
     func exportSelected(format: ExportFormat? = nil) {
         guard let r = renderSelectedExport(format: format) else { return }
+        saveExport(text: r.text, name: r.name, format: format ?? exportFormat)
+    }
+
+    func saveExport(text: String, name: String, format: ExportFormat) {
+        guard !text.isEmpty else { showToast(t("studio.previewEmpty")); return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = r.name
+        panel.nameFieldStringValue = name
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
-        if let type = UTType(filenameExtension: (format ?? exportFormat).rawValue) { panel.allowedContentTypes = [type] }
+        if let type = UTType(filenameExtension: format.rawValue) { panel.allowedContentTypes = [type] }
         if panel.runModal() == .OK, let url = panel.url {
-            do { try r.text.write(to: url, atomically: true, encoding: .utf8); showToast(t("studio.exportDone", ["name": url.lastPathComponent])) }
+            do { try text.write(to: url, atomically: true, encoding: .utf8); showToast(t("studio.exportDone", ["name": url.lastPathComponent])) }
             catch { errorMessage = error.localizedDescription }
         }
     }
