@@ -363,14 +363,14 @@ struct GoftarBench {
 
     static func runWaveform(_ args: [String]) throws {
         guard let wavPath = arg(args, "--wav") else {
-            fputs("waveform: --wav <wav> [--capacity 64] [--bar-samples 512] [--repeats 20]\n", stderr); exit(2)
+            fputs("waveform: --wav <wav> [--capacity 512] [--bar-samples 160] [--repeats 20]\n", stderr); exit(2)
         }
-        let capacity = intArg(args, "--capacity", 64)
-        let barSamples = intArg(args, "--bar-samples", 512)
+        let capacity = max(8, intArg(args, "--capacity", 512))
+        let barSamples = max(1, intArg(args, "--bar-samples", WaveformLevels.liveWindow))
         let repeats = max(1, intArg(args, "--repeats", 20))
         let wav = try WAVFile.read(url: URL(fileURLWithPath: wavPath))
         let samples = wav.samples
-        let barsPerPass = (samples.count + barSamples - 1) / barSamples
+        let barsPerPass = samples.count / barSamples
         // Warm-up pass (not measured) so allocation and branch prediction are settled.
         var warm = WaveformLevels(capacity: capacity)
         warm.ingest(samples: samples, barSamples: barSamples)
@@ -398,6 +398,7 @@ struct GoftarBench {
             "barsPerPass": barsPerPass,
             "repeats": repeats,
             "maxBarsRetained": maxBars,
+            "nonZeroRetained": nonZero / repeats,
             "msPerPass": (msPerPass * 1000).rounded() / 1000,
             "usPerBar": ((elapsedMs * 1000 / Double(max(1, totalBars))) * 100).rounded() / 100,
             "overheadPercentOfRealtime": ((msPerPass / (audioSeconds * 1000)) * 100 * 10000).rounded() / 10000,

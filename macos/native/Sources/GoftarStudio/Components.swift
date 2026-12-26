@@ -342,64 +342,6 @@ struct WaveformView: View {
     }
 }
 
-/// Live Recording waveform: neutral baseline and dots when idle, thin real-PCM bars while recording,
-/// frozen dimmed bars when paused, inert grey bars while processing and static bars when completed.
-/// There is no timer, noise generator or idle animation, so idle CPU cost is zero and Reduce Motion is
-/// respected by construction.
-struct LiveWaveformView: View {
-    let bars: [Float]
-    let status: LiveStatus
-    var capacity: Int = 64
-    private var _theme = SwiftUI.Environment(\.theme)
-    private var theme: Theme { _theme.wrappedValue }
-
-    private var idle: Bool {
-        status == .ready || status == .starting || status == .denied || status == .error || status == .nosignal
-    }
-
-    var body: some View {
-        Canvas { ctx, size in
-            let midY = size.height / 2
-            let baseline = CGRect(x: 0, y: midY - 0.5, width: size.width, height: 1)
-            ctx.fill(Path(roundedRect: baseline, cornerRadius: 0.5), with: .color(theme.hairline))
-
-            if bars.isEmpty {
-                // Idle: evenly spaced neutral dots resting on the baseline. No simulated activity.
-                let n = max(12, Int(size.width / 10))
-                let gap = n > 1 ? size.width / CGFloat(n - 1) : 0
-                let r: CGFloat = 1.3
-                for i in 0..<n {
-                    let x = CGFloat(i) * gap
-                    let rect = CGRect(x: x - r, y: midY - r, width: r * 2, height: r * 2)
-                    ctx.fill(Path(ellipseIn: rect), with: .color(theme.text3.opacity(status == .ready ? 0.55 : 0.32)))
-                }
-                return
-            }
-
-            let slot = size.width / CGFloat(capacity)
-            let barW = min(3.2, max(1.8, slot * 0.44))
-            let values: [Float] = bars.count >= capacity ? Array(bars.suffix(capacity)) : Array(repeating: 0, count: capacity - bars.count) + bars
-            let maxH = max(2, size.height - 8)
-            let color: Color
-            switch status {
-            case .listening: color = theme.accent
-            case .paused: color = theme.accent.opacity(0.55)
-            case .processing, .starting: color = theme.text3.opacity(0.55)
-            case .completed: color = theme.text3.opacity(0.75)
-            default: color = theme.text3.opacity(0.5)
-            }
-            for (i, v) in values.enumerated() {
-                let h = max(2.0, CGFloat(min(1, max(0, v))) * maxH)
-                let x = CGFloat(i) * slot + (slot - barW) / 2
-                let rect = CGRect(x: x, y: midY - h / 2, width: barW, height: h)
-                ctx.fill(Path(roundedRect: rect, cornerRadius: barW / 2), with: .color(color))
-            }
-        }
-        .environment(\.layoutDirection, .leftToRight)
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Key-value rows (transcript inspector, about, etc.)
 
 struct InfoRow: View {

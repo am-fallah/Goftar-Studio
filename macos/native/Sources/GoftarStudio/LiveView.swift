@@ -306,8 +306,8 @@ struct LiveView: View {
     private var transport: some View {
         VStack(spacing: 0) {
             Hairline()
-            LiveWaveformView(bars: app.liveWaveform, status: status)
-                .frame(height: 42)
+            WaveformCanvas(signal: app.liveWaveform, mode: status.meterMode, style: app.waveformStyle)
+                .frame(height: 90)
                 .padding(.horizontal, 24)
                 .padding(.vertical, 10)
                 .accessibilityLabel(waveformAccessibility)

@@ -165,6 +165,20 @@ struct AppCommands: Commands {
                 Text(app.t("settings.dark")).tag(ThemeMode.dark)
             }
         }
+        #if GOFTAR_REVIEW
+        if app.waveformReviewEnabled {
+            CommandMenu("Review") {
+                Button("Compare Waveforms…") { WaveformReview.shared.open(app) }
+                    .keyboardShortcut("r", modifiers: [.command, .option])
+                Divider()
+                Picker("Live Waveform", selection: _app.projectedValue.waveformStyle) {
+                    ForEach(WaveformStyle.allCases, id: \.self) { style in
+                        Text(style.rawValue).tag(style)
+                    }
+                }
+            }
+        }
+        #endif
         CommandMenu(app.t("models.title")) {
             Button(app.t("models.checkUpdates")) { app.go(.models); app.checkModelUpdates() }
                 .keyboardShortcut("u", modifiers: [.command, .shift])

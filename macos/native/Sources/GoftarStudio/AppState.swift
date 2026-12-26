@@ -124,8 +124,14 @@ final class AppState: ObservableObject {
     @Published var liveSavedProjectID: String? = nil
     @Published var liveDetectedLanguage: String? = nil
     @Published var livePeakCount: Int = 0
-    /// Bar heights rendered by Live Recording, generated only from real captured PCM chunks.
-    @Published var liveWaveform: [Float] = []
+    @Published var liveWaveform: WaveformSnapshot = .empty
+    #if GOFTAR_REVIEW
+    @Published var waveformStyle: WaveformStyle = .goftar
+    let waveformReviewEnabled = CommandLine.arguments.contains("--waveform-review") &&
+        !(ProcessInfo.processInfo.environment["GOFTAR_SUPPORT_DIR"] ?? "").isEmpty
+    #else
+    let waveformStyle = WaveformStyle.goftar
+    #endif
     @Published var inputDevices: [AudioInputDevice] = []
 
     @Published var installedModels: [InstalledModel] = []
@@ -184,7 +190,7 @@ final class AppState: ObservableObject {
     private var autoDetectTask: Task<Void, Never>?
     private var livePendingProject: Project?
     private var liveStopping = false
-    private var waveformLevels = WaveformLevels(capacity: 64)
+    private var waveformLevels = WaveformLevels()
 
     // Undo internals: snapshots are registered on the window's native UndoManager so Edit › Undo works.
     private var lastUndoKey: String?
@@ -862,7 +868,7 @@ final class AppState: ObservableObject {
         autoDetectTask?.cancel(); autoDetectTask = nil
         liveSessionReady = false
         liveRecordedPCM = []; livePreBuffer = []; pendingLiveChunks = []
-        waveformLevels.reset(); liveWaveform = []
+        waveformLevels.reset(); liveWaveform = .empty
         liveCommitted = []; livePartial = []; liveElapsed = 0; liveLevel = 0
         liveError = nil; livePendingProject = nil; liveSavedProjectID = nil; liveDetectedLanguage = nil; liveStopping = false
         liveStatus = .ready
@@ -953,8 +959,8 @@ final class AppState: ObservableObject {
         guard liveStatus == .listening, !liveStopping else { return }
         liveRecordedPCM.append(contentsOf: chunk)
         liveElapsed = Double(liveRecordedPCM.count) / 16_000.0
-        waveformLevels.ingest(samples: chunk)
-        liveWaveform = waveformLevels.bars
+        waveformLevels.ingest(samples: chunk, barSamples: WaveformLevels.liveWindow)
+        liveWaveform = waveformLevels.snapshot
         if liveSessionReady {
             pendingLiveChunks.append(chunk)
             drainLive()
@@ -1079,6 +1085,8 @@ final class AppState: ObservableObject {
             modelId: liveSessionModel, quality: liveQuality, refined: true, offset: 0, segments: segments, cues: nil,
             cueSettings: settings.cueSettings, status: .ready, snippet: makeSnippet(segments)
         )
+        let source = PCMSource(samples: liveRecordedPCM)
+        liveWaveform = await Task.detached { (try? WaveformSnapshot.overview(source)) ?? .empty }.value
         livePendingProject = project
         if let message = interruptedMessage { liveError = message }
         liveStatus = .completed

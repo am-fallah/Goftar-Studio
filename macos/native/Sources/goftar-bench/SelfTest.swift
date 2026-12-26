@@ -48,6 +48,7 @@ enum SelfTest {
         let env = ProcessInfo.processInfo.environment
         if let faWav = env["GOFTAR_TEST_FA_WAV"], FileManager.default.fileExists(atPath: faWav) {
             let wav = try WAVFile.read(url: URL(fileURLWithPath: faWav))
+            try meterChecks(wav.samples)
             let progress = OSAllocatedUnfairLock(initialState: 0.0)
             let res = try await engine.transcribeFile(modelId: "fa", language: "fa", beam: 2, pcm: wav.samples, progress: { p, _ in
                 progress.withLock { $0 = max($0, p) }
@@ -65,6 +66,9 @@ enum SelfTest {
             let start = try source.read(0..<128)
             try check(source.count == wav.samples.count && start == Array(wav.samples.prefix(128)) && end == Array(wav.samples.suffix(128)), "anonymous PCM spool preserves samples and supports random reads")
             try check((try? source.read(-1..<2)) == nil && (try? source.read(0..<(source.count + 1))) == nil, "PCM reads reject invalid ranges")
+            let fileOverview = try WaveformSnapshot.overview(source)
+            let memoryOverview = try WaveformSnapshot.overview(PCMSource(samples: wav.samples))
+            try check(fileOverview == memoryOverview && fileOverview.frames.count == 1536, "disk and memory overview agree across chunk boundaries")
             let spooled = try await engine.transcribeFile(modelId: "fa", language: "fa", beam: 2, source: source)
             try check(spooled.segments.map(\.text) == res.segments.map(\.text) &&
                       spooled.words.map(\.start) == res.words.map(\.start) &&
@@ -438,3 +442,39 @@ struct UpdateSnapshot {
     var shouldRecord: Bool { before != after }
 }
 
+
+extension SelfTest {
+    static func meterChecks(_ pcm: [Float]) throws {
+        let step = WaveformLevels.liveWindow
+        func measured(_ pcm: [Float], stride count: Int) -> WaveformSnapshot {
+            var meter = WaveformLevels()
+            for i in stride(from: 0, to: pcm.count, by: count) {
+                meter.ingest(samples: Array(pcm[i..<min(i + count, pcm.count)]), barSamples: step)
+            }
+            return meter.snapshot
+        }
+        let source = pcm
+        let single = measured(pcm, stride: pcm.count)
+        try check(single == measured(pcm, stride: 1371) && single == measured(pcm, stride: 217), "live meter independent of callback boundaries")
+        try check(single.end == pcm.count / step && single.frames.count == 512 && single.start > 0, "fixed 10 ms meter retains bounded history")
+        try check(source == pcm, "visual analysis leaves PCM intact")
+        let peaks = [Float(0.012), 1, 3].map { gain in
+            measured(pcm.map { $0 * gain }, stride: 941).frames.map(\.crest).max() ?? 0
+        }
+        try check(peaks[0] > 0.1 && peaks[0] < peaks[1] && peaks[1] < peaks[2] && peaks[2] <= 1, "quiet, ordinary and loud speech have distinct visual peaks", "\(peaks)")
+        let silence = measured([Float](repeating: 0, count: 15_997), stride: 941)
+        try check(silence.frames.allSatisfy { $0 == .silence }, "meter does not animate digital silence")
+        let noise = measured([Float](repeating: 0.003, count: 64_000), stride: 1341)
+        try check(noise.frames.suffix(100).allSatisfy { $0 == .silence }, "stationary -50 dB floor settles")
+        let clipped = measured([Float](repeating: -2, count: 32_000) + [.nan, .infinity] + [Float](repeating: 0, count: 24_000), stride: 779)
+        try check(clipped.frames.allSatisfy { (0...1).contains($0.crest) && $0.level <= $0.crest && $0.peak <= 1 } &&
+                  clipped.frames.last == .silence, "clipped and non-finite visual samples remain bounded and decay")
+        var pulse = [Float](repeating: 0, count: 100_000)
+        pulse[77_123] = 0.95
+        let overview = try WaveformSnapshot.overview(PCMSource(samples: pulse), bins: 100)
+        try check(overview.frames.enumerated().allSatisfy { ($0.offset == 77) == ($0.element.crest > 0) },
+                  "overview places a single peak in its actual time bin")
+        try check(try WaveformSnapshot.overview(PCMSource(samples: [])).frames.isEmpty, "empty input has no completed waveform")
+        try check(try WaveformSnapshot.overview(PCMSource(samples: [0.2])).frames.count == 1, "one-sample overview is bounded")
+    }
+}

@@ -71,6 +71,10 @@ enum SnapshotRunner {
         guard let app = AppDelegate.sharedState else { exit(1) }
         let out = URL(fileURLWithPath: dir)
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        if mode == "waves" || mode == "wave-stills" || mode == "motion" {
+            await captureWaveforms(app, out: out, mode: mode)
+            exit(0)
+        }
         await sleep(900)
 
         await setWindow(1360, 900)
@@ -452,14 +456,12 @@ enum SnapshotRunner {
         return (Array(out.prefix(split)), Array(out.suffix(from: split)))
     }
 
-    static func fixtureWaveform(fixtureDir: String) -> [Float] {
+    static func fixtureWaveform(fixtureDir: String) -> WaveformSnapshot {
         let url = URL(fileURLWithPath: fixtureDir + "/audio/fa-scientists.wav")
-        guard let decoded = try? AudioDecoder.decodeFileSyncPreview(url: url) else { return [] }
-        var levels = WaveformLevels(capacity: 64)
-        let samples = decoded
-        let start = max(0, samples.count - 64 * 512 - 1024)
-        levels.ingest(samples: Array(samples[start...]))
-        return levels.bars
+        guard let decoded = try? AudioDecoder.decodeFileSyncPreview(url: url) else { return .empty }
+        var levels = WaveformLevels()
+        levels.ingest(samples: decoded, barSamples: WaveformLevels.liveWindow)
+        return levels.snapshot
     }
 
     static func simulateLive(_ app: AppState, state: String, fixtureDir: String) async {
