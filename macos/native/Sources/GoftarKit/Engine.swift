@@ -1,6 +1,6 @@
-// Serialised access to the native TinyASR engine: LRU model cache, file transcription, live sessions,
-// TinyLID language detection and cancellation. All C calls run on one high-QoS serial queue owned by this
-// object; the library itself fans out matrix work through dispatch_apply via tinyasr_set_parallel_for.
+// Model ownership, live sessions and TinyLID run on the engine queue. Each file
+// session runs on the serial file queue so a long import cannot stall recording.
+// tinyasr.h permits independent sessions on a shared model with a fixed parallel hook.
 import Foundation
 import Darwin
 
@@ -72,6 +72,7 @@ public enum SystemInfo {
 public final class AsrEngine: @unchecked Sendable {
     public static let shared = AsrEngine()
     private let queue = DispatchQueue(label: "goftar.engine", qos: .userInitiated)
+    private let fileQueue = DispatchQueue(label: "goftar.engine.file", qos: .userInitiated)
     private var models: [String: TinyASRModel] = [:]
     private var lastUsed: [String: UInt64] = [:]
     private var tick: UInt64 = 0
@@ -80,7 +81,9 @@ public final class AsrEngine: @unchecked Sendable {
     private var lid: TinyLID?
     private let cancelLock = NSLock()
     private var currentToken: CancelToken?
-    private var pendingLoadMs: Double?
+    private var fileModelId: String?
+
+    private func inUse(_ id: String) -> Bool { id == liveModelId || id == fileModelId }
 
     public init() {}
 
@@ -92,9 +95,8 @@ public final class AsrEngine: @unchecked Sendable {
 
     private func evictIfNeeded(keeping id: String) {
         let limit = max(1, SettingsStore.shared.current.maxLoadedModels)
-        let inUseLive = liveModelId
         while models.count > limit {
-            let candidates = models.keys.filter { $0 != id && $0 != inUseLive }.sorted { (lastUsed[$0] ?? 0) < (lastUsed[$1] ?? 0) }
+            let candidates = models.keys.filter { $0 != id && !inUse($0) }.sorted { (lastUsed[$0] ?? 0) < (lastUsed[$1] ?? 0) }
             guard let victim = candidates.first, let m = models.removeValue(forKey: victim) else { break }
             m.free()
             lastUsed.removeValue(forKey: victim)
@@ -106,7 +108,8 @@ public final class AsrEngine: @unchecked Sendable {
         tick += 1
         if let m = models[id] {
             lastUsed[id] = tick
-            m.setThreads(threadsFromSettings)
+            // The upstream hook can be changed only while the pack is idle.
+            if !inUse(id), m.threads != threadsFromSettings { m.setThreads(threadsFromSettings) }
             return (m, false)
         }
         let path = AppPaths.modelPath(id)
@@ -129,29 +132,32 @@ public final class AsrEngine: @unchecked Sendable {
                     let (m, loaded) = try self.modelLocked(id: id)
                     let ms = loaded ? Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0 : 0
                     let evicted = before.subtracting(self.models.keys)
-                    cont.resume(returning: LoadedModelInfo(id: id, loadMs: ms, languages: m.languages, chunkMs: m.chunkMs, threads: self.threadsFromSettings, paraError: m.paraError, evicted: Array(evicted)))
+                    cont.resume(returning: LoadedModelInfo(id: id, loadMs: ms, languages: m.languages, chunkMs: m.chunkMs, threads: m.threads, paraError: m.paraError, evicted: Array(evicted)))
                 } catch { cont.resume(throwing: error) }
             }
         }
     }
 
-    public func unloadModel(_ id: String) async {
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            queue.async {
-                if self.liveModelId == id, let s = self.activeLive { s.free(); self.activeLive = nil; self.liveModelId = nil }
-                if let m = self.models.removeValue(forKey: id) { m.free() }
-                self.lastUsed.removeValue(forKey: id)
-                cont.resume()
-            }
-        }
-    }
+    public func unloadModel(_ id: String) async { await unload(id) }
+    public func unloadAll() async { await unload(nil) }
 
-    public func unloadAll() async {
+    private func unload(_ id: String?) async {
+        // Explicit unloading waits for file ownership to end. Only fileQueue
+        // ever waits for queue, so live pushes can keep using queue throughout.
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            queue.async {
-                if let s = self.activeLive { s.free(); self.activeLive = nil; self.liveModelId = nil }
-                for (_, m) in self.models { m.free() }
-                self.models.removeAll(); self.lastUsed.removeAll(); self.lid?.free(); self.lid = nil
+            fileQueue.async {
+                self.queue.sync {
+                    if id == nil || self.liveModelId == id {
+                        self.activeLive?.free()
+                        self.activeLive = nil
+                        self.liveModelId = nil
+                    }
+                    for key in Array(self.models.keys) where id == nil || id == key {
+                        self.models.removeValue(forKey: key)?.free()
+                        self.lastUsed.removeValue(forKey: key)
+                    }
+                    if id == nil { self.lid?.free(); self.lid = nil }
+                }
                 cont.resume()
             }
         }
@@ -160,7 +166,7 @@ public final class AsrEngine: @unchecked Sendable {
     public func loadedModelIDs() -> [String] { queue.sync { Array(models.keys) } }
 
     /// The UI can request eviction while a file job or live session owns a model.
-    /// The serial engine queue protects file sessions. Keep the current live model.
+    /// Keep packs with a live session or an active file session.
     public func trimIdleModels() async -> [String] {
         await withCheckedContinuation { continuation in
             queue.async {
@@ -170,7 +176,7 @@ public final class AsrEngine: @unchecked Sendable {
                         self.evictIfNeeded(keeping: self.liveModelId ?? newest)
                     }
                 } else {
-                    for key in Array(self.models.keys) where key != self.liveModelId {
+                    for key in Array(self.models.keys) where !self.inUse(key) {
                         self.models.removeValue(forKey: key)?.free()
                         self.lastUsed.removeValue(forKey: key)
                     }
@@ -185,7 +191,7 @@ public final class AsrEngine: @unchecked Sendable {
     }
 
     /// File transcription with TinyASR's file API. PCM must be 16 kHz mono float. Calls `progress` with 0...1 and
-    /// decoded position in seconds on the engine queue (hop from the callback to the main queue for UI).
+    /// decoded position in seconds on the file queue (hop from the callback to the main queue for UI).
     public func transcribeFile(modelId: String, language: String, beam: UInt32, hints: String? = nil, pcm: [Float], progress: (@Sendable (Double, Double) -> Void)? = nil) async throws -> FileTranscriptionResult {
         try await transcribeFile(modelId: modelId, language: language, beam: beam, hints: hints,
                                  source: PCMSource(samples: pcm), progress: progress)
@@ -200,17 +206,25 @@ public final class AsrEngine: @unchecked Sendable {
                                progress: (@Sendable (Double, Double) -> Void)? = nil) async throws -> FileTranscriptionResult {
         register(token)
         return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<FileTranscriptionResult, Error>) in
-            queue.async {
+            fileQueue.async {
                 let t0 = DispatchTime.now().uptimeNanoseconds
                 var firstMs: Double? = nil
                 var loadMs: Double? = nil
-                defer { self.cancelLock.lock(); if self.currentToken === token { self.currentToken = nil }; self.cancelLock.unlock() }
-                do {
+                // Finish all cleanup before resuming the caller. A subsequent
+                // trim or cancellation must see the final ownership state.
+                let outcome = Result<FileTranscriptionResult, Error> {
                     if token.isCancelled { throw CancellationError() }
-                    let (model, loaded) = try self.modelLocked(id: modelId)
-                    if loaded { loadMs = self.pendingLoadMs }
-                    let file = try TinyFileSession(model: model, lang: language, beam: beam, hints: hints)
-                    defer { file.free() }
+                    let file = try self.queue.sync {
+                        let (model, loaded) = try self.modelLocked(id: modelId)
+                        if loaded { loadMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000 }
+                        let session = try TinyFileSession(model: model, lang: language, beam: beam, hints: hints)
+                        self.fileModelId = modelId
+                        return session
+                    }
+                    defer {
+                        file.free()
+                        self.queue.sync { self.fileModelId = nil }
+                    }
                     var words: [AsrWord] = []
                     let total = Double(pcm.count) / 16_000.0
                     var offset = 0
@@ -237,11 +251,12 @@ public final class AsrEngine: @unchecked Sendable {
                     let elapsed = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1_000_000.0
                     progress?(1.0, total)
                     let segments = segmentsFromWords(words)
-                    let result = FileTranscriptionResult(words: words, segments: segments, language: file.language, audioSec: total, elapsedMs: elapsed, rtf: total > 0 ? elapsed / 1000.0 / total : 0, firstResultMs: firstMs, modelLoadMs: loadMs, peakFootprintBytes: SystemInfo.peakFootprintBytes())
-                    cont.resume(returning: result)
-                } catch {
-                    cont.resume(throwing: error)
+                    return FileTranscriptionResult(words: words, segments: segments, language: file.language, audioSec: total, elapsedMs: elapsed, rtf: total > 0 ? elapsed / 1000.0 / total : 0, firstResultMs: firstMs, modelLoadMs: loadMs, peakFootprintBytes: SystemInfo.peakFootprintBytes())
                 }
+                self.cancelLock.lock()
+                if self.currentToken === token { self.currentToken = nil }
+                self.cancelLock.unlock()
+                cont.resume(with: outcome)
             }
         }
     }
@@ -253,7 +268,7 @@ public final class AsrEngine: @unchecked Sendable {
             queue.async {
                 do {
                     let (model, _) = try self.modelLocked(id: modelId)
-                    if let old = self.activeLive { old.free(); self.activeLive = nil }
+                    if let old = self.activeLive { old.free(); self.activeLive = nil; self.liveModelId = nil }
                     let s = try TinyLiveSession(model: model, lang: language, beam: beam, lowCpu: lowCpu, hints: hints)
                     self.activeLive = s
                     self.liveModelId = modelId

@@ -85,7 +85,7 @@ public final class TinyASRModel {
     public let handle: OpaquePointer
     public let languages: [String]
     public let chunkMs: UInt32
-    public let threads: UInt32
+    public private(set) var threads: UInt32
     public let asrPath: String
     private var freed = false
 
@@ -146,7 +146,8 @@ public final class TinyASRModel {
     public let paraError: String?
 
     public func setThreads(_ n: UInt32) {
-        tinyasr_set_parallel_for(handle, goftarGCDParallelFor, nil, max(1, n))
+        threads = max(1, n)
+        tinyasr_set_parallel_for(handle, goftarGCDParallelFor, nil, threads)
     }
 
     public func free() {

@@ -113,6 +113,48 @@ enum SelfTest {
             let liveText = wordsJoined(committed.map { Word(text: $0.text, start: $0.start, end: $0.end, join: $0.join) })
             try check(liveLang == "fa" && !committed.isEmpty, "live session commit events", liveText)
 
+            // Hold the first file progress callback open to reproduce a busy
+            // queue deterministically, without timing the speed of inference.
+            let gate = DispatchSemaphore(value: 0)
+            let overlap = OSAllocatedUnfairLock(initialState: (started: false, timedOut: false))
+            let background = Task {
+                try await engine.transcribeFile(modelId: "fa", language: "fa", beam: 2, source: source) { _, _ in
+                    let first = overlap.withLock { state in
+                        defer { state.started = true }
+                        return !state.started
+                    }
+                    if first, gate.wait(timeout: .now() + 4) == .timedOut {
+                        overlap.withLock { $0.timedOut = true }
+                    }
+                }
+            }
+            let timeout = ContinuousClock.now.advanced(by: .seconds(5))
+            while !overlap.withLock({ $0.started }) && ContinuousClock.now < timeout {
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            try check(overlap.withLock { $0.started }, "file callback began before live overlap")
+            SettingsStore.shared.update { $0.keepModelLoaded = false; $0.maxLoadedModels = 1 }
+            try check(await engine.trimIdleModels() == ["fa"], "active file owns its pack during memory trimming")
+            _ = try await engine.loadModel("en-ru-uk")
+            try check(Set(engine.loadedModelIDs()) == Set(["fa", "en-ru-uk"]), "eviction skips an active file pack")
+            _ = try await engine.liveStart(modelId: "fa", language: "fa", beam: 2)
+            var simultaneous: [AsrWord] = []
+            var provisional: [AsrWord] = []
+            let initial = try await engine.livePush(Array(wav.samples.prefix(1600)))
+            _ = AsrEngine.applyLiveEvents(initial, committed: &simultaneous, partial: &provisional)
+            gate.signal()
+            try check(!overlap.withLock { $0.timedOut }, "live recognition starts while a file job is busy")
+            for offset in stride(from: 1600, to: wav.samples.count, by: 1600) {
+                let ev = try await engine.livePush(Array(wav.samples[offset..<min(offset+1600,wav.samples.count)]))
+                _ = AsrEngine.applyLiveEvents(ev, committed: &simultaneous, partial: &provisional)
+            }
+            _ = AsrEngine.applyLiveEvents(try await engine.liveFinish(), committed: &simultaneous, partial: &provisional)
+            let simultaneousFile = try await background.value
+            try check(simultaneous == committed, "overlap preserves every recognized live word and timing")
+            try check(simultaneousFile.words == res.words, "overlap preserves every file word and timing")
+            try check(await engine.trimIdleModels().isEmpty, "both sessions release their packs after overlap")
+            SettingsStore.shared.update { $0.keepModelLoaded = true; $0.maxLoadedModels = 2 }
+
             // Cancellation on the long audio when provided.
             if let longWav = env["GOFTAR_TEST_LONG_WAV"], FileManager.default.fileExists(atPath: longWav) {
                 let long = try WAVFile.read(url: URL(fileURLWithPath: longWav))
