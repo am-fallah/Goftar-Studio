@@ -7,7 +7,8 @@ public enum AppInfo {
     public static let edition = "for Mac"
     public static let version = "1.0.0"
     public static let build = "1"
-    public static let bundleIdentifier = "com.goftarstudio.mac"
+    public static let bundleIdentifier = Bundle.main.bundleIdentifier ?? "com.goftarstudio.mac"
+    public static var isReviewBundle: Bool { bundleIdentifier == "com.goftarstudio.mac.review" }
     public static let developer = "AmirMohammad Fallah"
     public static let developerEmail = "a.m.fallah@aol.com"
     public static let minimumSystem = "macOS 14.0"
@@ -22,13 +23,14 @@ public enum AppPaths {
         guard let path = ProcessInfo.processInfo.environment["GOFTAR_SUPPORT_DIR"], !path.isEmpty else { return nil }
         return URL(fileURLWithPath: path, isDirectory: true)
     }()
-    public static var isIsolated: Bool { override != nil }
+    public static var isIsolated: Bool { override != nil || AppInfo.isReviewBundle }
+    public static var hasExplicitSupportPath: Bool { override != nil }
 
     public static var supportDir: URL {
         if let override { return override }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
-        return base.appendingPathComponent("Goftar Studio", isDirectory: true)
+        return base.appendingPathComponent(AppInfo.isReviewBundle ? "Goftar Studio Review" : "Goftar Studio", isDirectory: true)
     }
     public static var modelsDir: URL { supportDir.appendingPathComponent("models", isDirectory: true) }
     public static var backupsDir: URL { modelsDir.appendingPathComponent("backups", isDirectory: true) }

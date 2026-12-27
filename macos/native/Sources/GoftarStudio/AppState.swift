@@ -150,7 +150,7 @@ final class AppState: ObservableObject {
     }
     #if GOFTAR_REVIEW
     @Published var waveformStyle: WaveformStyle = .goftar
-    let waveformReviewEnabled = CommandLine.arguments.contains("--waveform-review") && AppPaths.isIsolated
+    let waveformReviewEnabled = CommandLine.arguments.contains("--waveform-review") && AppPaths.hasExplicitSupportPath
     #else
     let waveformStyle = WaveformStyle.goftar
     #endif

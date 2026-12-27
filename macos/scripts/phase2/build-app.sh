@@ -159,6 +159,12 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+# SwiftUI can save scene geometry through cfprefsd independently of HOME,
+# NSWindow frame autosaving and the app support folder. Give review windows
+# their own defaults domain while keeping the ordinary product identity intact.
+if [ "$REVIEW" = 1 ]; then
+  plutil -replace CFBundleIdentifier -string com.goftarstudio.mac.review "$APP/Contents/Info.plist"
+fi
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
 echo "==> Signing (ad hoc, local distribution)"

@@ -59,8 +59,8 @@ final class PhaseFourChecks {
             case "phase4-surfaces": try await qa.surfaces()
             default: throw EngineError("Unknown review check")
             }
-            try qa.check(qa.window.frameAutosaveName.isEmpty && AppState.legacyStartScreen == nil,
-                         "Isolated runs do not save window geometry or inherit an older launch destination")
+            try qa.check(AppInfo.isReviewBundle && qa.window.frameAutosaveName.isEmpty && AppState.legacyStartScreen == nil,
+                         "Isolated runs use separate SwiftUI defaults and disable AppKit frame autosaving")
             app.transcriptPasteboard.releaseGlobally()
             let evidence: [String: Any] = ["passed": qa.checks.count, "checks": qa.checks, "windows": qa.screens,
                 "mode": mode, "input": "local files and fixture PCM", "microphoneActivated": false,

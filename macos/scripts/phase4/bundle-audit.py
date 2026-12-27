@@ -51,7 +51,7 @@ def audit(bundle, review):
     res = contents / 'Resources'
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     assert info['LSMinimumSystemVersion'] == '14.0' and info['CFBundleShortVersionString'] == '1.0.0'
-    assert info['CFBundleIdentifier'] == 'com.goftarstudio.mac'
+    assert info['CFBundleIdentifier'] == 'com.goftarstudio.mac' + ('.review' if review else '')
     assert 'AmirMohammad Fallah' in info['NSHumanReadableCopyright']
     assert not any(p.is_symlink() for p in bundle.rglob('*'))
     macho = {contents / 'MacOS/GoftarStudio', contents / 'Helpers/GoftarMedia'}
@@ -72,7 +72,7 @@ def audit(bundle, review):
     locales = json.loads((res / 'Localizable.json').read_text())
     assert locales['en'].keys() == locales['fa'].keys() and all(v.strip() for m in locales.values() for v in m.values())
     art = json.loads(tool(sys.executable, root / 'scripts/phase4/verify-art.py', bundle))
-    return dict(logicalBytes=size(bundle), allocatedKiB=int(tool('du', '-sk', bundle).split()[0]),
+    return dict(identifier=info['CFBundleIdentifier'], logicalBytes=size(bundle), allocatedKiB=int(tool('du', '-sk', bundle).split()[0]),
                 strictSignature='ad hoc', developmentTools=review, inkBytes=art['bytes'], modelBytes=size(res / 'Models'),
                 legalBytes=size(res / 'legal'), iconPNG=digest(res / 'AppIcon.png'), iconICNS=digest(res / 'AppIcon.icns'),
                 strings={k:len(v) for k,v in locales.items()}, binaries=[inspect(p) for p in sorted(macho)])
