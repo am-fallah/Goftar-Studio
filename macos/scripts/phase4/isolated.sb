@@ -1,0 +1,8 @@
+;; Appended to offline.sb for the relocated copy only. No fallback to SwiftPM,
+;; the original app, the FFmpeg build, the developer tools or unpacked models.
+(deny file-read*
+    (subpath (param "SOURCE")) (subpath (param "VENDOR"))
+    (subpath (param "THIRD")) (subpath (param "APP"))
+    (subpath (param "MODELS")) (subpath (param "LIBS"))
+    (subpath (param "CLI")) (subpath (param "STANDARD"))
+    (subpath "/Library/Developer") (subpath "/Applications/Xcode.app"))

@@ -24,7 +24,15 @@ test -s "$GOFTAR_FIXTURE_DIR/audio/fa-scientists.wav"
 if [ "$MODE" = phase4-surfaces ] || [ "$MODE" = phase4-studio ]; then test -s "$GOFTAR_TEST_MEDIA/bilingual.mkv"; fi
 printf 'Captures are in %s\n' "$OUT"
 cd "$HOME"
-sandbox-exec -f "$ROOT/scripts/phase4/offline.sb" "$APP" --snapshot "$OUT" --snapshot-mode "$MODE" -ApplePersistenceIgnoreState YES
+if [ -n "${GOFTAR_TEST_APP:-}" ]; then
+    PROFILE="$(cat "$ROOT/scripts/phase4/offline.sb" "$ROOT/scripts/phase4/isolated.sb")"
+    RUNNER=(sandbox-exec -D "SOURCE=$ROOT/native" -D "VENDOR=$ROOT/vendor" -D "THIRD=$ROOT/ThirdParty"
+        -D "APP=$ROOT/build/Goftar Studio.app" -D "STANDARD=$WORK/standard" -D "MODELS=$ROOT/build/models"
+        -D "LIBS=$ROOT/build/media-libraries" -D "CLI=$ROOT/build/media-comparison" -p "$PROFILE")
+else
+    RUNNER=(sandbox-exec -f "$ROOT/scripts/phase4/offline.sb")
+fi
+"${RUNNER[@]}" "$APP" --snapshot "$OUT" --snapshot-mode "$MODE" -ApplePersistenceIgnoreState YES
 case "$MODE" in
     phase4-*) test -s "$OUT/checks.json" ;;
 esac
