@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         #if GOFTAR_REVIEW
         // Only explicitly isolated runs may seed sample data or exercise destructive tests.
-        guard let support = ProcessInfo.processInfo.environment["GOFTAR_SUPPORT_DIR"], !support.isEmpty else { return }
+        guard AppPaths.isIsolated else { return }
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--snapshot"), i + 1 < args.count {
             let dir = args[i + 1]
@@ -110,6 +110,9 @@ struct WindowConfigurator: NSViewRepresentable {
         let v = NSView()
         DispatchQueue.main.async {
             guard let w = v.window else { return }
+            // AppKit frame autosaving uses the bundle identifier even with a
+            // temporary HOME. Keep review and capture geometry out of that domain.
+            if AppPaths.isIsolated { w.setFrameAutosaveName("") }
             AppDelegate.sharedState?.documentWindow = w
             w.title = "Goftar Studio"
             w.titleVisibility = .hidden

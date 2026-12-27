@@ -18,10 +18,14 @@ public enum AppInfo {
 }
 
 public enum AppPaths {
+    private static let override: URL? = {
+        guard let path = ProcessInfo.processInfo.environment["GOFTAR_SUPPORT_DIR"], !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }()
+    public static var isIsolated: Bool { override != nil }
+
     public static var supportDir: URL {
-        if let override = ProcessInfo.processInfo.environment["GOFTAR_SUPPORT_DIR"], !override.isEmpty {
-            return URL(fileURLWithPath: override, isDirectory: true)
-        }
+        if let override { return override }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support", isDirectory: true)
         return base.appendingPathComponent("Goftar Studio", isDirectory: true)

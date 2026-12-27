@@ -97,7 +97,7 @@ struct SettingsView: View {
                     Text(app.t("settings.startScreen")).font(app.font(13, .medium)).foregroundStyle(theme.text)
                     Spacer()
                     Picker(app.t("settings.startScreen"), selection: Binding(get: {
-                        app.settings.startScreen ?? UserDefaults.standard.string(forKey: "goftar.startScreen") ?? "last"
+                        app.settings.startScreen ?? AppState.legacyStartScreen ?? "last"
                     }, set: { value in app.applySettings { $0.startScreen = value.isEmpty ? "last" : value } })) {
                         Text(app.t("settings.lastWorkspace")).tag("last")
                         Text(app.t("nav.live")).tag("live")

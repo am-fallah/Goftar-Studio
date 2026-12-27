@@ -150,8 +150,7 @@ final class AppState: ObservableObject {
     }
     #if GOFTAR_REVIEW
     @Published var waveformStyle: WaveformStyle = .goftar
-    let waveformReviewEnabled = CommandLine.arguments.contains("--waveform-review") &&
-        !(ProcessInfo.processInfo.environment["GOFTAR_SUPPORT_DIR"] ?? "").isEmpty
+    let waveformReviewEnabled = CommandLine.arguments.contains("--waveform-review") && AppPaths.isIsolated
     #else
     let waveformStyle = WaveformStyle.goftar
     #endif
@@ -224,6 +223,10 @@ final class AppState: ObservableObject {
 
     // MARK: Init
 
+    static var legacyStartScreen: String? {
+        AppPaths.isIsolated ? nil : UserDefaults.standard.string(forKey: "goftar.startScreen")
+    }
+
     init() {
         FontRegistrar.register()
         let loaded = SettingsStore.shared.current
@@ -240,7 +243,7 @@ final class AppState: ObservableObject {
         exportWords = loaded.exportWords
         exportNormalizePersian = loaded.normalizePersianDisplay
         exportPersianDigits = loaded.persianDigits
-        let startPref = loaded.startScreen ?? UserDefaults.standard.string(forKey: "goftar.startScreen")
+        let startPref = loaded.startScreen ?? Self.legacyStartScreen
         lastScreenForUI = startPref.flatMap(Screen.init(rawValue:)) ?? Screen(rawValue: uiState.lastScreen) ?? .live
         if lastScreenForUI == .studio { lastScreenForUI = .library }
         if lastScreenForUI == .settings { lastScreenForUI = .live }

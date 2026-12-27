@@ -59,6 +59,8 @@ final class PhaseFourChecks {
             case "phase4-surfaces": try await qa.surfaces()
             default: throw EngineError("Unknown review check")
             }
+            try qa.check(qa.window.frameAutosaveName.isEmpty && AppState.legacyStartScreen == nil,
+                         "Isolated runs do not save window geometry or inherit an older launch destination")
             app.transcriptPasteboard.releaseGlobally()
             let evidence: [String: Any] = ["passed": qa.checks.count, "checks": qa.checks, "windows": qa.screens,
                 "mode": mode, "input": "local files and fixture PCM", "microphoneActivated": false,
@@ -89,7 +91,7 @@ final class PhaseFourChecks {
               sidebar: CGFloat = 212) async {
         app.sidebarCollapsed = collapsed
         app.setSidebarWidth(sidebar)
-        window.setFrame(NSRect(x: 30, y: 30, width: width, height: height), display: true)
+        window.setFrame(NSRect(x: 60, y: 40, width: width, height: height), display: true)
         await SnapshotRunner.sleep(200)
     }
 
