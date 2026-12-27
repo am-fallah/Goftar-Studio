@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check both development bundles or a standalone --release bundle."""
+"""Verify a standalone --release bundle."""
 import gzip
 import hashlib
 import json
@@ -11,9 +11,6 @@ from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
 work = root / 'build/phase4.1'
-baseline = root / 'build/Goftar Studio.app'
-candidate = work / 'Goftar Studio.app'
-standard = work / 'standard/Goftar Studio.app'
 libs = root / 'build/media-libraries'
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
@@ -45,14 +42,14 @@ def inspect(path):
     return dict(name=path.name, bytes=len(data), sha256=digest(path), arch=architecture, minimum=target,
                 libraries=names, runpaths=rpaths)
 
-def audit(bundle, review, release=False):
+def audit(bundle):
     tool('codesign', '--verify', '--strict', '--deep', bundle)
     assert 'Signature=adhoc' in tool('codesign', '-dv', '--verbose=4', bundle)
     contents = bundle / 'Contents'
     res = contents / 'Resources'
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     assert info['LSMinimumSystemVersion'] == '14.0' and info['CFBundleShortVersionString'] == '1.0.0'
-    assert info['CFBundleIdentifier'] == 'com.goftarstudio.mac' + ('.review41' if review else '')
+    assert info['CFBundleIdentifier'] == 'com.goftarstudio.mac'
     assert info['CFBundleDisplayName'] == info['CFBundleName'] == 'Goftar Studio'
     assert info['CFBundleExecutable'] == 'GoftarStudio' and info['CFBundleVersion'] == '1'
     assert 'AmirMohammad Fallah' in info['NSHumanReadableCopyright']
@@ -64,31 +61,22 @@ def audit(bundle, review, release=False):
     assert set(filter(is_code, files(bundle))) == macho
     main = (contents / 'MacOS/GoftarStudio').read_bytes()
     excluded = [b'--waveform-review', b'WaveformReview', b'Compare Waveforms']
-    if not review:
-        excluded.extend([b'--snapshot', b'--selftest-ui', b'GOFTAR_FIXTURE_DIR', b'GOFTAR_TEST_MEDIA'])
+    excluded.extend([b'--snapshot', b'--selftest-ui', b'GOFTAR_FIXTURE_DIR', b'GOFTAR_TEST_MEDIA'])
     for token in excluded:
         assert token not in main, token
     assert digest(contents / 'Helpers/GoftarMedia') == digest(libs / 'GoftarMedia')
     assert sorted(p.name for p in files(res / 'Models')) == [
         'en-ru-uk.tzf.gz', 'fa.tzf.gz', 'silero_vad.onnx.gz', 'tinylid.bin.gz', 'tinypar.tpar.gz']
     icon = res / 'Goftar.icns'
-    if release or icon.exists():
-        assert info['CFBundleIconFile'] == icon.name
-        assert digest(icon) == digest(root / 'native/Resources/Goftar.icns') == 'f3426b449515289cb047822c41bc4c497fab576fce2785c75414e845a29e2cf7'
-    else:
-        icon = res / 'AppIcon.icns'
-        for name in ['AppIcon.png', 'AppIcon.icns']:
-            assert digest(res / name) == digest(baseline / 'Contents/Resources' / name)
+    assert info['CFBundleIconFile'] == icon.name
+    assert digest(icon) == digest(root / 'native/Resources/Goftar.icns') == 'f3426b449515289cb047822c41bc4c497fab576fce2785c75414e845a29e2cf7'
     for p in (root / 'native/Resources/legal').glob('*.txt'):
         assert digest(res / 'legal' / p.name) == digest(p)
     locales = json.loads((res / 'Localizable.json').read_text())
     assert locales['en'].keys() == locales['fa'].keys() and all(v.strip() for m in locales.values() for v in m.values())
-    if release:
-        verify_distribution(contents, res, macho)
-    else:
-        tool(sys.executable, root / 'scripts/phase4/verify-art.py', bundle)
+    verify_distribution(contents, res, macho)
     return dict(identifier=info['CFBundleIdentifier'], logicalBytes=size(bundle), allocatedKiB=int(tool('du', '-sk', bundle).split()[0]),
-                strictSignature='ad hoc', developmentTools=review, inkBytes=size(res / 'GoftarArt'), modelBytes=size(res / 'Models'),
+                strictSignature='ad hoc', developmentTools=False, inkBytes=size(res / 'GoftarArt'), modelBytes=size(res / 'Models'),
                 legalBytes=size(res / 'legal'), iconICNS=digest(icon),
                 strings={k:len(v) for k,v in locales.items()}, binaries=[inspect(p) for p in sorted(macho)])
 
@@ -148,19 +136,8 @@ def enabled(group):
 
 archive = digest(root / 'ThirdParty/FFmpeg/ffmpeg-9.1.tar.xz')
 assert archive == '1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
-if len(sys.argv) > 1:
-    if len(sys.argv) != 3 or sys.argv[1] != '--release' or not __debug__:
-        sys.exit('Usage: python3 bundle-audit.py --release path/to/app')
-    print(json.dumps(audit(Path(sys.argv[2]).resolve(), False, release=True), indent=2))
-    sys.exit(0)
-tool('codesign', '--verify', '--deep', '--strict', baseline)
-data = dict(originalBytes=size(baseline), review=audit(candidate, True), standard=audit(standard, False),
-            ffmpeg=dict(version='9.1', sha256=archive, license='LGPL-2.1-or-later', decoders=enabled('DECODER'),
-                        demuxers=enabled('DEMUXER'), parsers=enabled('PARSER'), protocols=enabled('PROTOCOL'),
-                        encoders=enabled('ENCODER'), muxers=enabled('MUXER')))
-assert not any(data['ffmpeg'][k] for k in ['protocols','encoders','muxers'])
-assert data['ffmpeg']['decoders'] and data['ffmpeg']['demuxers']
-data['reviewChangeBytes'] = data['review']['logicalBytes'] - data['originalBytes']
-(work / 'bundle-audit.json').write_text(json.dumps(data, sort_keys=True, indent=2) + '\n')
-print('Before', data['originalBytes'], 'review', data['review']['logicalBytes'], 'standard', data['standard']['logicalBytes'])
-print('Review bundle delta in bytes', data['reviewChangeBytes'])
+if len(sys.argv) != 3 or sys.argv[1] != '--release' or not __debug__:
+    sys.exit('Usage: python3 bundle-audit.py --release path/to/app')
+assert not any(enabled(k) for k in ('PROTOCOL', 'ENCODER', 'MUXER'))
+assert enabled('DECODER') and enabled('DEMUXER')
+print(json.dumps(audit(Path(sys.argv[2]).resolve()), indent=2))

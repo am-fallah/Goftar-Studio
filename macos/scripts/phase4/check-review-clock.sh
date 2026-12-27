@@ -11,7 +11,7 @@ trap 'rm -rf -- "$TEMP"' EXIT
 LIB="$ROOT/native/.build/release"
 MAP="$ROOT/native/.build/out/Intermediates.noindex/GeneratedModuleMaps/CTinyASR.modulemap"
 if [ ! -s "$LIB/GoftarKit.o" ] || [ ! -s "$MAP" ]; then
-    echo "This clock probe needs the Swift 6.4 release products described in docs/phase4/validation.md." >&2
+    echo "This clock probe needs the Swift 6.4 release products described in ../docs/BUILDING.md." >&2
     exit 1
 fi
 

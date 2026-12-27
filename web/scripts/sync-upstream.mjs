@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copies pinned TinyASR WebAssembly builds, core runtime assets and the bundled preview language packs
-// from a local upstream checkout into public/, verifying every byte against upstream/probe.json.
+// from a pinned source directory into public/, verifying every byte against upstream/probe.json.
 //
 // Usage: node scripts/sync-upstream.mjs --from /path/to/dkaraush/tinyasr [--all-models]
 import fs from 'node:fs';
@@ -13,17 +13,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const probe = JSON.parse(fs.readFileSync(path.join(root, 'upstream/probe.json'), 'utf8'));
 const args = process.argv.slice(2);
 const fromIdx = args.indexOf('--from');
-const from = path.resolve(fromIdx >= 0 ? args[fromIdx + 1] : process.env.TINYASR_UPSTREAM || '../tinyasr-upstream/tinyasr');
+const from = path.resolve(fromIdx >= 0 ? args[fromIdx + 1] : process.env.TINYASR_UPSTREAM || 'vendor/tinyasr');
 const allModels = args.includes('--all-models');
 const BUNDLED_MODELS = ['fa', 'en-ru-uk'];
 
 if (!fs.existsSync(path.join(from, 'web/tinyasr.wasm'))) {
-  console.error(`Upstream checkout not found at ${from}.\nClone it with:\n  git clone https://github.com/dkaraush/tinyasr && git -C tinyasr checkout ${probe.tinyasr.commit}`);
+  console.error('Missing TinyASR input. Run python3 scripts/sync-dependencies.py web at the repository root.');
   process.exit(1);
-}
-const head = fs.readFileSync(path.join(from, '.git/HEAD'), 'utf8').trim();
-if (head.startsWith('ref: ')) {
-  // Fine: a branch checkout. The checksum checks below still pin the exact artifacts.
 }
 
 const sha256 = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
@@ -72,21 +68,17 @@ for (const id of modelIds) {
 const ffCoreDir = path.join(root, 'node_modules/@ffmpeg/core/dist/esm');
 const ffWorkerDir = path.join(root, 'node_modules/@ffmpeg/ffmpeg/dist/esm');
 const ffDest = path.join(root, 'public/ffmpeg');
-fs.rmSync(ffDest, { recursive: true, force: true });
+const ffLock = JSON.parse(fs.readFileSync(path.join(root, 'upstream/ffmpeg.lock.json'), 'utf8'));
 fs.mkdirSync(path.join(ffDest, 'esm'), { recursive: true });
 fs.mkdirSync(path.join(ffDest, 'ffmpeg'), { recursive: true });
 for (const f of ['ffmpeg-core.js', 'ffmpeg-core.wasm']) {
   const src = path.join(ffCoreDir, f);
   if (!fs.existsSync(src)) throw new Error(`Missing ${src} — run npm install first`);
-  fs.copyFileSync(src, path.join(ffDest, 'esm', f));
-  copied++;
-  bytes += fs.statSync(src).size;
+  copy(src, path.join(ffDest, 'esm', f), ffLock['esm/' + f], f);
 }
 for (const f of ['worker.js', 'const.js', 'errors.js']) {
   const src = path.join(ffWorkerDir, f);
-  fs.copyFileSync(src, path.join(ffDest, 'ffmpeg', f));
-  copied++;
-  bytes += fs.statSync(src).size;
+  copy(src, path.join(ffDest, 'ffmpeg', f), ffLock['ffmpeg/' + f], f);
 }
 const ffPkg = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/@ffmpeg/core/package.json'), 'utf8'));
 const ffWrap = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/@ffmpeg/ffmpeg/package.json'), 'utf8'));

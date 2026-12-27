@@ -17,8 +17,8 @@ AmirMohammad Fallah <a.m.fallah@aol.com>
 
 Build on an Apple Silicon Mac with Apple Command Line Tools and Rust/Cargo.
 From this directory run scripts/phase5/package.sh. The result is a local,
-ad-hoc signed build under release/1.0.0. Eject any previous Goftar Studio
-disk image first. Pass a new directory to keep multiple builds.
+ad-hoc signed build under release/1.0.0. Pass a new output directory to
+keep multiple builds.
 
 The native sources and notices are under native/. The pinned TinyASR
 source and the five bundled model files are under vendor/tinyasr-src/.
@@ -39,7 +39,10 @@ paths = {Path(p) for p in tracked if p and p != 'native/Resources/AppIcon.png'}
 if not all(Path(p).is_dir() or Path(p) in paths for p in inputs):
     raise SystemExit('Missing build inputs in the Git index')
 vendor = Path('vendor/tinyasr-src')
-paths.update(vendor / p for p in ['Cargo.toml', 'Cargo.lock', 'LICENSE', 'README.md'])
+paths.update(vendor / p for p in ['Cargo.toml', 'LICENSE', 'README.md'])
+if (vendor / 'Cargo.lock').is_file():
+    paths.add(vendor / 'Cargo.lock')
+paths.add(Path('ThirdParty/FFmpeg/ffmpeg-9.1.tar.xz'))
 paths.update((vendor / 'src').rglob('*.rs'))
 paths.update((vendor / 'include').rglob('*.h'))
 paths.update(vendor / 'models' / f for f in ('fa.tzf.gz', 'en-ru-uk.tzf.gz',

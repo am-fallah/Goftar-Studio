@@ -31,15 +31,22 @@ function check(label, file, expected, raw) {
 
 for (const [name, info] of Object.entries(probe.runtime)) check(`runtime/${name}`, path.join(root, 'public/runtime', name), info.sha256, false);
 for (const [name, info] of Object.entries(probe.coreAssets)) check(`core/${name}`, path.join(root, 'public/models', info.file), info.sha256, true);
-for (const f of ['esm/ffmpeg-core.js', 'esm/ffmpeg-core.wasm', 'ffmpeg/worker.js', 'ffmpeg/const.js', 'ffmpeg/errors.js']) {
-  const p = path.join(root, 'public/ffmpeg', f);
-  if (!fs.existsSync(p)) { console.error(`MISSING  ffmpeg/${f} — run npm run sync:upstream`); failed++; }
-  else console.log(`ok       ffmpeg/${f} (${(fs.statSync(p).size / 1e6).toFixed(2)} MB)`);
+const ffmpeg = JSON.parse(fs.readFileSync(path.join(root, 'upstream/ffmpeg.lock.json'), 'utf8'));
+for (const [file, hash] of Object.entries(ffmpeg)) {
+  check('ffmpeg/' + file, path.join(root, 'public/ffmpeg', file), hash, false);
 }
-// Bundled language packs are optional in a deployment; verify any that are present.
+// Both approved builds include these packs. Also check any optional local packs.
 for (const id of Object.keys(probe.models)) {
   const p = path.join(root, 'public/models', `${id}.tzf.gz`);
-  if (fs.existsSync(p)) check(`bundled/${id}.tzf.gz`, p, probe.models[id].sha256, true);
+  if (['fa', 'en-ru-uk'].includes(id) || fs.existsSync(p)) check(`bundled/${id}.tzf.gz`, p, probe.models[id].sha256, true);
+}
+const lock = JSON.parse(fs.readFileSync(path.join(root, 'upstream/tinyasr.lock.json'), 'utf8'));
+if (probe.tinyasr.commit !== lock.revision) throw new Error('TinyASR revision mismatch');
+for (const [file, hash] of Object.entries(lock.files)) {
+  const name = file.endsWith('.wasm') ? file.replace('web/', 'runtime/') : file;
+  if (name.startsWith('models/') || name.startsWith('runtime/')) {
+    check(name, path.join(root, 'public', name), hash, false);
+  }
 }
 if (failed) { console.error(`\n${failed} asset check(s) failed.`); process.exit(1); }
-console.log('\nAll present assets match the pinned upstream checksums.');
+console.log('\nAll required assets match the pinned upstream checksums.');

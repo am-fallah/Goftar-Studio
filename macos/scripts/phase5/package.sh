@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the arm64 private candidate from local inputs. No Finder automation,
+# Build the arm64 release candidate from local inputs. No Finder automation,
 # Apple account, remote signing service or generated review data is needed.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -7,19 +7,19 @@ name='Goftar Studio'
 version=1.0.0
 output="${1:-$root/release/$version}"
 case "$output" in /*) ;; *) output="$PWD/$output" ;; esac
-volume="/Volumes/$name"
+
 dmg="Goftar-Studio-${version}-arm64.dmg"
 [ "$(uname -m)" = arm64 ] && [ "$(uname -s)" = Darwin ] || { echo "Use an Apple Silicon Mac" >&2; exit 1; }
 [ "$#" -le 1 ] || { echo "Usage: $0 [new-release-directory]" >&2; exit 2; }
-for path in "$output" "$volume"; do
-    if [ -e "$path" ] || [ -L "$path" ]; then
-        echo "Already exists: $path. Choose a new output folder or eject the previous installer." >&2
-        exit 1
-    fi
-done
+if [ -e "$output" ] || [ -L "$output" ]; then
+    echo "Already exists: $output. Choose a new output folder." >&2
+    exit 1
+fi
 
 mkdir -p "$root/build/phase5"
 work="$(mktemp -d "$root/build/phase5/package.XXXXXX")"
+# Mount at a unique private path. The alias uses the actual HFS+ volume name.
+volume="$work/$name"
 stage="$work/candidate"
 mkdir "$stage"
 app="$stage/$name.app"
@@ -27,7 +27,7 @@ rw="$work/installer.dmg"
 device=""
 cleanup() {
     if [ -n "$device" ]; then hdiutil detach "$device" || return; fi
-    rm -rf -- "$work"
+    if [ ! -e "$volume" ]; then rm -rf -- "$work"; fi
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
@@ -76,4 +76,4 @@ hdiutil verify "$stage/$dmg"
 mkdir -p "$(dirname "$output")"
 mkdir "$output"
 mv "$app" "$stage/$dmg" "$stage/SHA256SUMS" "$output/"
-echo "Private candidate ready in $output"
+echo "Local candidate ready in $output"
