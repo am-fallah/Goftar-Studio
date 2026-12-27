@@ -89,7 +89,7 @@ enum SnapshotRunner {
         let env = ProcessInfo.processInfo.environment
         let fixtureDir = env["GOFTAR_FIXTURE_DIR"] ?? Bundle.main.bundleURL
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("web/tests/fixtures").path
+            .deletingLastPathComponent().appendingPathComponent("web/tests/fixtures").path
         await ensureSampleData(app, fixtureDir: fixtureDir)
         let preferred = app.projects.first(where: { $0.name.contains("long-fa") })?.id
             ?? app.projects.first(where: { $0.name.contains("fa-scientists") })?.id

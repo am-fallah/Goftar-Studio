@@ -35,7 +35,7 @@ inputs = ['native/Package.swift', 'native/Media', 'native/Patches', 'native/Sour
           'scripts/phase4/link-media.sh', 'scripts/phase4/bundle-audit.py',
           'scripts/phase5/package.sh', 'scripts/phase5/layout.py', 'scripts/phase5/background.tiff']
 tracked = subprocess.check_output(['git', 'ls-files', '-z', '--', *inputs]).decode().split('\0')
-paths = {Path(p) for p in tracked if p and p != 'native/Resources/AppIcon.png'}
+paths = {Path(p) for p in tracked if p}
 if not all(Path(p).is_dir() or Path(p) in paths for p in inputs):
     raise SystemExit('Missing build inputs in the Git index')
 vendor = Path('vendor/tinyasr-src')

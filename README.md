@@ -50,7 +50,7 @@ cd Goftar-Studio
 
 ### macOS
 
-Use an **Apple Silicon Mac** targeting macOS 14 or later, Apple Command Line Tools with Swift 5.10 or later, Rust with Cargo and Python 3.9 or later. See the [tested toolchain](docs/BUILDING.md).
+The app targets **Apple Silicon** and macOS 14 or later. To build it, install Apple Command Line Tools with Swift, Rust with support for the 2024 edition, Cargo, Python 3.9 or later and curl. See the [tested toolchain](docs/BUILDING.md).
 
 ```sh
 python3 scripts/sync-dependencies.py macos
@@ -59,7 +59,7 @@ macos/scripts/phase5/package.sh
 
 Open the disk image in `macos/release/1.0.0/` and drag **Goftar Studio** to Applications. Grant microphone access for live recording.
 
-**Signing** · RC1 uses an ad-hoc signature. It has no Developer ID signature or Apple notarization. Gatekeeper rejected the downloaded test copy and may block launch. See [Apple’s guidance](https://support.apple.com/en-us/102445) before opening software from outside the App Store.
+**Signing** · RC1 uses an ad-hoc signature. It has no Developer ID signature or Apple notarization. Gatekeeper rejected a quarantined test copy and may block launch. See [Apple’s guidance](https://support.apple.com/en-us/102445) before opening software from outside the App Store.
 
 ### Web
 
