@@ -201,7 +201,7 @@ struct LiveView: View {
     }
 
     private var elapsed: some View {
-        Text(app.num(Format.duration(app.liveElapsed)))
+        RecordingTime(app.liveClock)
             .font(.system(size: 16, weight: .semibold).monospacedDigit())
             .foregroundStyle(theme.text).environment(\.layoutDirection, .leftToRight)
     }
@@ -212,7 +212,7 @@ struct LiveView: View {
         return VStack(spacing: 0) {
             Hairline()
             VStack(spacing: 8) {
-                WaveformCanvas(signal: app.liveWaveform, mode: status.meterMode, style: app.waveformStyle)
+                RecordingWaveform(app.liveSignal, mode: status.meterMode, style: app.waveformStyle)
                     .frame(height: min(136, max(90, height * 0.17)))
                     .accessibilityLabel(app.t("live.waveform." + status.rawValue))
                 HStack(spacing: 12) {
@@ -259,7 +259,7 @@ struct LiveView: View {
             VStack(spacing: 12) {
                 HStack(spacing: 14) {
                     elapsed
-                    WaveformCanvas(signal: app.liveWaveform, mode: .completed, style: app.waveformStyle)
+                    RecordingWaveform(app.liveSignal, mode: .completed, style: app.waveformStyle)
                         .frame(height: height < 620 ? 52 : 70)
                         .accessibilityLabel(app.t("live.waveform.completed"))
                     wordCounts

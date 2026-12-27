@@ -125,13 +125,19 @@ struct WaveformDrawing: Equatable {
         let weight = max(pixel, snap(pitch * (style == .goftar ? 0.63 : 0.55)))
         ctx.setLineCap(.round)
         ctx.setLineWidth(weight)
+        // Strokes of the same colour share a path. Quantize only opacity,
+        // keeping every timing coordinate, cap radius and measured amplitude.
+        let steps = 32
+        var paths = [CGMutablePath?](repeating: nil, count: steps + 1)
         func bar(_ x: CGFloat, _ value: Double, _ opacity: Double) {
             let radius = max(0, snap(half * value - weight / 2))
             guard radius >= pixel, opacity > 0 else { return }
-            ctx.setStrokeColor(blue(alpha * opacity))
-            ctx.move(to: CGPoint(x: x, y: mid - radius))
-            ctx.addLine(to: CGPoint(x: x, y: mid + radius))
-            ctx.strokePath()
+            let bucket = max(1, min(steps, Int((Double(steps) * opacity).rounded())))
+            let path: CGMutablePath
+            if let existing = paths[bucket] { path = existing }
+            else { path = CGMutablePath(); paths[bucket] = path }
+            path.move(to: CGPoint(x: x, y: mid - radius))
+            path.addLine(to: CGPoint(x: x, y: mid + radius))
         }
         for i in 0...count {
             let column = last - count + i
@@ -161,6 +167,13 @@ struct WaveformDrawing: Equatable {
             case .goftar:
                 bar(x, top, intensity * (idle ? 0.32 : 0.36))
                 bar(x, body, intensity * (0.58 + body * 0.42))
+            }
+        }
+        for (index, path) in paths.enumerated() {
+            if let path {
+                ctx.setStrokeColor(blue(alpha * Double(index) / Double(steps)))
+                ctx.addPath(path)
+                ctx.strokePath()
             }
         }
         if let cursor {

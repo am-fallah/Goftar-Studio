@@ -178,7 +178,7 @@ struct SidebarView: View {
                         if !collapsed {
                             Text(app.t(app.liveStatus.key)).font(app.font(12, .medium)).lineLimit(1)
                             Spacer(minLength: 2)
-                            Text(app.num(Format.duration(app.liveElapsed))).font(app.font(12)).monospacedDigit()
+                            RecordingTime(app.liveClock).font(app.font(12)).monospacedDigit()
                         }
                     }
                     .foregroundStyle(theme.text)

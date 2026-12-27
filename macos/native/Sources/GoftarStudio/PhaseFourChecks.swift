@@ -52,6 +52,7 @@ final class PhaseFourChecks {
             await qa.size()
             switch mode {
             case "phase4-live": try await qa.live()
+            case "phase4-metrics": try await qa.metrics()
             case "phase4-settings": try await qa.settings()
             case "phase4-studio": try await qa.studio()
             case "phase4-models": try await qa.models()

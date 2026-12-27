@@ -133,13 +133,21 @@ final class AppState: ObservableObject {
         }
     }
     @Published var livePartial: [AsrWord] = []
-    @Published var liveElapsed: Double = 0
+    let liveClock = RecordingClock()
+    let liveSignal = RecordingSignal()
+    var liveElapsed: Double {
+        get { liveClock.elapsed }
+        set { liveClock.elapsed = newValue }
+    }
     @Published var liveError: String? = nil
     @Published var liveLanguageOption: String = "fa"
     @Published var liveQuality: QualityMode = .balanced
     @Published var liveSavedProjectID: String? = nil
     @Published var liveDetectedLanguage: String? = nil
-    @Published var liveWaveform: WaveformSnapshot = .empty
+    var liveWaveform: WaveformSnapshot {
+        get { liveSignal.snapshot }
+        set { liveSignal.snapshot = newValue }
+    }
     #if GOFTAR_REVIEW
     @Published var waveformStyle: WaveformStyle = .goftar
     let waveformReviewEnabled = CommandLine.arguments.contains("--waveform-review") &&
