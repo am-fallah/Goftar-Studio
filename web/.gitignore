@@ -11,3 +11,9 @@ coverage/
 *.log
 .env
 .env.*
+vendor/
+public/ffmpeg/
+public/models/
+public/runtime/
+public/source/
+docs/screenshots/

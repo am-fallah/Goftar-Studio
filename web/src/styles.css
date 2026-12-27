@@ -1,4 +1,8 @@
-@import 'tailwindcss';
+@import 'tailwindcss' source(none);
+@source './**/*.{ts,tsx,js}';
+@source '../index.html';
+/* Preserve Graphite's approved utility set independently of docs, tests and downloaded sources. */
+@source inline('collapse contents filter fixed grow lowercase rounded sticky top-1 visible');
 
 @custom-variant dark (&:where(.dark, .dark *));
 
