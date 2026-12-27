@@ -97,8 +97,15 @@ public enum Hashing {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
+        // A Swift concurrency worker may outlive several successive model
+        // checks. Release bridged NSData after each chunk, including during setup.
+        while true {
+            let atEnd = try autoreleasepool {
+                guard let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty else { return true }
+                hasher.update(data: chunk)
+                return false
+            }
+            if atEnd { break }
         }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
@@ -368,7 +375,7 @@ public final class ModelStore: @unchecked Sendable {
             guard actualGz == expectedGz else { throw ModelStoreError.hashMismatch(expected: expectedGz, actual: actualGz) }
         }
         let staged = AppPaths.stagingDir.appendingPathComponent("\(id).\(UUID().uuidString).part")
-        try? fm.removeItem(at: staged)
+        defer { try? fm.removeItem(at: staged) }
         progress?.report(.decompressing, 0.5, "\(id).tzf")
         let rc = gzURL.path.withCString { s in staged.path.withCString { d in goftar_gunzip_file(s, d) } }
         guard rc == 0 else { throw ModelStoreError.incompatible("the gzip file could not be decompressed") }

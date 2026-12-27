@@ -186,6 +186,17 @@ enum SelfTest {
         let tmp = AppPaths.stagingDir.appendingPathComponent("fa-reimport-\(UUID().uuidString).tzf")
         try FileManager.default.copyItem(at: src, to: tmp)
         let metaBefore = store.installedModel("fa")?.meta.sha256 ?? ""
+        let damaged = AppPaths.stagingDir.appendingPathComponent("damaged-\(UUID().uuidString).tzf.gz")
+        try Data([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3, 0]).write(to: damaged)
+        defer { try? FileManager.default.removeItem(at: damaged) }
+        let staging = try FileManager.default.contentsOfDirectory(atPath: AppPaths.stagingDir.path).sorted()
+        var rejected = false
+        do { _ = try store.importLocal(id: "fa", fileURL: damaged) }
+        catch ModelStoreError.incompatible { rejected = true }
+        try check(try rejected && FileManager.default.contentsOfDirectory(atPath: AppPaths.stagingDir.path).sorted() == staging,
+                  "damaged gzip import removes only its private staging file")
+        try check(try store.verify("fa").ok && store.installedModel("fa")?.meta.sha256 == metaBefore,
+                  "damaged gzip import leaves the installed pack intact")
         let imported = try store.importLocal(id: "fa", fileURL: tmp)
         try check(imported.sha256 == metaBefore && imported.catalogVerified, "local import verified against catalogue", String(imported.sha256.prefix(16)))
         try check(store.installedModel("fa")?.hasBackup == true, "previous working copy backed up")
