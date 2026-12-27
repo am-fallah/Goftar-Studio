@@ -287,6 +287,21 @@ public final class AsrEngine: @unchecked Sendable {
         }
     }
 
+    /// Read at most one second from the recording on the recognition queue.
+    public func livePush(source: PCMSource, range: Range<Int>) async throws -> [LiveEvent] {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[LiveEvent], Error>) in
+            queue.async {
+                do {
+                    guard let session = self.activeLive, !range.isEmpty, range.count <= 16_000 else {
+                        throw AudioError.invalidMedia
+                    }
+                    let samples = try source.read(range)
+                    cont.resume(returning: session.push(samples))
+                } catch { cont.resume(throwing: error) }
+            }
+        }
+    }
+
     public func liveFinish() async throws -> [LiveEvent] {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<[LiveEvent], Error>) in
             queue.async {

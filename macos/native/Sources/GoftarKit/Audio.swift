@@ -36,14 +36,52 @@ public enum AudioError: Error, LocalizedError, Sendable {
 /// Writes 16 kHz mono 16-bit PCM WAV files, used by live capture persistence and tests.
 public enum WAVWriter {
     public static func write(samples: [Float], to url: URL, sampleRate: Int = 16_000) throws {
+        try write(source: PCMSource(samples: samples), to: url, sampleRate: sampleRate)
+    }
+
+    static let maximumSamples = (Int(UInt32.max) - 36) / 2
+
+    private static func header(_ count: Int, sampleRate: Int) throws -> Data {
         var data = Data()
         func u32(_ v: UInt32) { var x = v.littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
         func u16(_ v: UInt16) { var x = v.littleEndian; withUnsafeBytes(of: &x) { data.append(contentsOf: $0) } }
-        guard samples.count <= (Int(UInt32.max) - 36) / 2 else { throw AudioError.storage }
-        let byteCount = UInt32(samples.count * 2)
+        guard (0...maximumSamples).contains(count) else { throw AudioError.storage }
+        let byteCount = UInt32(count * 2)
         data.append(Data("RIFF".utf8)); u32(36 + byteCount); data.append(Data("WAVE".utf8))
         data.append(Data("fmt ".utf8)); u32(16); u16(1); u16(1); u32(UInt32(sampleRate)); u32(UInt32(sampleRate * 2)); u16(2); u16(16)
         data.append(Data("data".utf8)); u32(byteCount)
+        return data
+    }
+
+    private static let blockSize = 32_000
+
+    private static func pcm16(_ source: PCMSource, from start: Int) throws -> [Int16] {
+        let part = try source.read(start..<min(start + blockSize, source.count))
+        return part.map { Int16(($0.isFinite ? max(-1, min(1, $0)) : 0) * 32767.0) }
+    }
+
+    // A previous conversion may have the expected length but damaged contents.
+    // Check both the header and every PCM block before retiring the original.
+    static func matches(_ url: URL, source: PCMSource) throws -> Bool {
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else { throw AudioError.storage }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        let expected = try header(source.count, sampleRate: 16_000)
+        guard try file.read(upToCount: expected.count) == expected else { return false }
+        for start in stride(from: 0, to: source.count, by: blockSize) {
+            let pcm = try pcm16(source, from: start)
+            let equal = try autoreleasepool {
+                let bytes = try file.read(upToCount: pcm.count * 2)
+                return pcm.withUnsafeBytes { bytes?.elementsEqual($0) == true }
+            }
+            if !equal { return false }
+        }
+        return try file.read(upToCount: 1) == nil
+    }
+
+    public static func write(source: PCMSource, to url: URL, sampleRate: Int = 16_000) throws {
+        let data = try header(source.count, sampleRate: sampleRate)
         // Stream large takes to a private sibling, then replace atomically.
         let temp = url.deletingLastPathComponent().appendingPathComponent(".take-\(UUID().uuidString).tmp")
         let fd = open(temp.path, O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, 0o600)
@@ -51,9 +89,8 @@ public enum WAVWriter {
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         do {
             try file.write(contentsOf: data)
-            for start in stride(from: 0, to: samples.count, by: 32_000) {
-                let part = samples[start..<min(start + 32_000, samples.count)]
-                let pcm = part.map { Int16(($0.isFinite ? max(-1, min(1, $0)) : 0) * 32767.0) }
+            for start in stride(from: 0, to: source.count, by: blockSize) {
+                let pcm = try pcm16(source, from: start)
                 try pcm.withUnsafeBytes { try file.write(contentsOf: $0) }
             }
             try file.synchronize()
@@ -198,10 +235,14 @@ public final class MicrophoneCapture: @unchecked Sendable {
         }
         self.converter = converter
         let ratio = inFormat.sampleRate / 16_000.0
+        let conversionError = tr("live.formatFailure")
         input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { buffer, _ in
             let frames = Double(buffer.frameLength) / ratio
             let capacity = AVAudioFrameCount(max(64, frames + 64))
-            guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: capacity) else { return }
+            guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: capacity) else {
+                onError(conversionError)
+                return
+            }
             var handed = false
             var err: NSError?
             let status = converter.convert(to: out, error: &err) { _, outStatus in
@@ -210,8 +251,12 @@ public final class MicrophoneCapture: @unchecked Sendable {
                 outStatus.pointee = .haveData
                 return buffer
             }
-            if status == .error || out.frameLength == 0 { return }
-            guard let ptr = out.floatChannelData?[0] else { return }
+            guard status != .error, err == nil, handed, let ptr = out.floatChannelData?[0] else {
+                onError(conversionError)
+                return
+            }
+            // The converter may need another input buffer before emitting its first sample.
+            guard out.frameLength > 0 else { return }
             let chunk = Array(UnsafeBufferPointer(start: ptr, count: Int(out.frameLength)))
             onChunk(chunk)
         }

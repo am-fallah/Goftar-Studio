@@ -209,6 +209,15 @@ final class AppState: ObservableObject {
     @Published var liveStorageError: String?
     @Published var pendingTakeAction: TakeAction?
 
+    @Published var recoveries: [InterruptedRecording] = []
+    @Published var showRecovery = false
+    @Published var postponedRecovery = false
+    @Published var recoveryWork: RecoveryWork?
+    @Published var recoveryNotice: String?
+    @Published var recoveryError: String?
+    @Published var recoveryToken: CancelToken?
+    var scanningRecovery = false
+
     // Undo internals: snapshots are registered on the window's native UndoManager so Edit › Undo works.
     private var lastUndoKey: String?
     private var lastUndoTime: Date = .distantPast
@@ -261,6 +270,7 @@ final class AppState: ObservableObject {
                 let store = self.store
                 _ = try await Task.detached(priority: .userInitiated) { try store.provisionBundledIfNeeded() }.value
             } catch { self.errorMessage = error.localizedDescription }
+            await self.discoverRecordings()
             self.modelsProvisioning = false
             self.refreshModels()
             await self.refreshDiagnostics()

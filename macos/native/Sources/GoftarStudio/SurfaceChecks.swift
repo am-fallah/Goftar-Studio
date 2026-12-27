@@ -102,6 +102,10 @@ extension PhaseFourChecks {
         app.applySettings { $0.editorFontSize = 21 }
         try await snap("settings-editor-dark-fa")
         await appearance(.dark, .en)
+        app.settingsSection = .privacy
+        try await snap("settings-privacy-dark-en")
+        await size(1000, 660, sidebar: 320)
+        try await snap("settings-privacy-min-dark-en")
         await size(1000, 660, collapsed: true)
         app.settingsSection = .appearance
         try await snap("settings-appearance-min-dark-en-collapsed")

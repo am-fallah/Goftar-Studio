@@ -193,10 +193,11 @@ extension PhaseFourChecks {
         await size()
         try await app.startFixture(language: "fa")
         try await measure("GoftarWithTinyASR", seconds: decoded.duration, active: true, recognition: true)
-        try check(app.take.pcm == samples, "Timed fixture arrives sample-for-sample in the native live session")
+        if let input = app.take.input { _ = await input.written(); await Task.yield() }
+        try check(app.fixturePCMMatches(samples), "Timed fixture arrives sample-for-sample in the native live session")
         app.stopLive()
         try await wait("Timed PCM reaches a completed transcript") { self.app.liveStatus == .completed }
-        try check(app.take.pcm == samples && app.liveWordCounts.committed > 0, "Visualization leaves recognition PCM untouched")
+        try check(app.fixturePCMMatches(samples) && app.liveWordCounts.committed > 0, "Visualization leaves recognition PCM untouched")
         let reference = try WaveformSnapshot.overview(PCMSource(samples: samples))
         try check(app.liveWaveform == reference, "Completion uses the entire recording's overview")
         try await measure("complete", seconds: 2)

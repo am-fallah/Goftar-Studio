@@ -52,6 +52,7 @@ final class PhaseFourChecks {
             await qa.size()
             switch mode {
             case "phase4-live": try await qa.live()
+            case "phase4-recovery": try await qa.recovery()
             case "phase4-metrics": try await qa.metrics()
             case "phase4-settings": try await qa.settings()
             case "phase4-studio": try await qa.studio()
@@ -123,9 +124,33 @@ final class PhaseFourChecks {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw EngineError("Test trigger failed") }
     }
 
+    // The test runner launches this copy with one interrupted disposable take.
+    func recovery() async throws {
+        try check(app.recoveries.count == 1 && app.showRecovery, "Launch offers the interrupted take")
+        try check(app.liveStatus == .ready && app.take.input == nil, "Recovery never starts microphone capture")
+        try await wait("Recovery is a native sheet") { self.window.attachedSheet != nil }
+        for (scheme, language) in [(ThemeMode.light, UILanguage.en), (.dark, .fa)] {
+            await appearance(scheme, language)
+            let name = "recovery-\(scheme.rawValue)-\(language.rawValue)"
+            await SnapshotRunner.captureAux(to: out, name: name, classNameContains: "sheet")
+            try check(FileManager.default.fileExists(atPath: out.appendingPathComponent(name + ".png").path),
+                      "Recovery sheet captured in \(language.rawValue)")
+            screens.append(name)
+        }
+        app.postponeRecordings()
+        try await wait("Postponement closes the sheet") { self.window.attachedSheet == nil }
+        await app.discoverRecordings()
+        try check(app.showRecovery && app.recoveries.count == 1, "Postponement allows reopening")
+        app.postponeRecordings()
+    }
+
     func live() async throws {
         app.go(.live)
+        try check(app.waveformStyle == .goftar && app.liveWaveform == .empty &&
+                  app.take.input == nil && app.liveStatus == .ready, "Ready uses no recording source")
         try await snap("live-ready-light-en")
+        await appearance(.dark, .en)
+        try await snap("live-ready-dark-en")
         await appearance(.dark, .fa)
         try await snap("live-ready-dark-fa")
         await size(1000, 660, sidebar: 320)
@@ -155,8 +180,7 @@ final class PhaseFourChecks {
         try await app.startFixture(language: "fa")
         var observedPartial = false
         for offset in stride(from: 0, to: pcm.count, by: 1600) {
-            app.pushFixture(Array(pcm[offset..<min(pcm.count, offset + 1600)]))
-            await app.take.draining?.value
+            try await app.feedMeasuredFixture(Array(pcm[offset..<min(pcm.count, offset + 1600)]))
             if !observedPartial, app.liveWordCounts.provisional >= 2 {
                 try check(app.liveWordCounts.committed + app.liveWordCounts.provisional > 0, "Provisional text contributes visible counts")
                 try await snap("live-provisional-light-en")
@@ -168,7 +192,7 @@ final class PhaseFourChecks {
                 app.pauseLive()
                 let before = app.liveWaveform
                 app.pushFixture([1, 0, -1])
-                try check(app.liveWaveform == before && app.take.pcm.count == 81_600, "Paused state freezes and rejects late capture")
+                try check(app.liveWaveform == before && app.take.count == 81_600, "Paused state freezes and rejects late capture")
                 try await snap("live-paused-dark-fa")
                 await size(1000, 660, collapsed: true)
                 try await snap("live-paused-min-dark-fa-collapsed")
@@ -176,7 +200,7 @@ final class PhaseFourChecks {
             }
         }
         try check(observedPartial, "TinyASR returned provisional speech")
-        try check(app.take.pcm == pcm && abs(app.liveElapsed - 6.6) < 0.001, "All fixture samples delivered, in order, at the original rate")
+        try check(app.fixturePCMMatches(pcm) && abs(app.liveElapsed - 6.6) < 0.001, "All fixture samples delivered, in order, at the original rate")
         // A directory occupying the requested output path forces a real failed write.
         let destination = app.take.file
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
@@ -190,7 +214,7 @@ final class PhaseFourChecks {
         try testTrigger(true)
         let failed = await app.saveLiveTake()
         try testTrigger(false)
-        try check(failed == nil && app.liveSavedProjectID == nil && app.hasPendingTake && app.take.pcm == pcm, "Rollback retains the audio and pending take")
+        try check(failed == nil && app.liveSavedProjectID == nil && app.hasPendingTake && app.fixturePCMMatches(pcm), "Rollback retains the audio and pending take")
         try check(try app.projectStore.all().count == 1, "The failed transaction did not insert the take")
         try check(app.liveStorageError == app.t("live.saveError"), "The file succeeded and the failed database transaction is visible")
         try await snap("live-save-failure-min-dark-fa")
@@ -231,9 +255,8 @@ final class PhaseFourChecks {
         let second = app.take.file
         try check(second != destination, "Take filenames cannot collide within the same second")
         for i in stride(from: 0, to: pcm.count, by: 1200) {
-            app.pushFixture(Array(pcm[i..<min(i + 1200, pcm.count)]))
+            try await app.feedMeasuredFixture(Array(pcm[i..<min(i + 1200, pcm.count)]))
         }
-        await app.take.draining?.value
         try await snap("live-active-light-en")
         app.stopLive()
         try await wait("Second take completes without saving") { self.app.liveStatus == .completed }
@@ -245,18 +268,18 @@ final class PhaseFourChecks {
         try check(app.discardLiveTake() && !FileManager.default.fileExists(atPath: second.path), "Discard removes only the unsaved file")
         try check(FileManager.default.fileExists(atPath: destination.path), "Earlier saved recording remains intact")
         try await app.startFixture(language: "auto")
-        app.pushFixture(Array(pcm.prefix(40_000)))
+        try await app.feedMeasuredFixture(Array(pcm.prefix(40_000)))
         app.interruptFixture(app.t("live.routeChanged"))
         try await wait("Interrupted short auto take settled") { self.app.liveStatus == .completed }
         try check(app.liveProject?.duration == 2.5 && app.liveError != nil && app.liveProject?.wordCount ?? 0 > 0,
                   "Auto-detection flushes buffered speech below three seconds")
         try check(app.discardLiveTake(), "Discard recovered take")
         try await app.startFixture(language: "fa")
-        app.pushFixture(Array(pcm.prefix(1200)))
+        try await app.feedMeasuredFixture(Array(pcm.prefix(1200)))
         app.stopLive()
         try await wait("Sub-half-second take presents recovery") { self.app.liveStatus == .nosignal }
         try await snap("live-short-min-dark-fa")
-        app.resetLiveState()
+        try check(app.discardLiveTake(), "Discard removes a short take only after an explicit decision")
         // Layout-only states. No system permission or device is changed.
         app.liveStatus = .denied
         try await snap("live-permission-min-dark-fa")

@@ -1,5 +1,5 @@
 // An immutable 16 kHz mono float stream. Media import and playback use bounded reads.
-// In-memory input keeps the existing live-session and benchmark API intact.
+// File readers use immutable length snapshots, including while recording.
 import Foundation
 import Darwin
 
@@ -15,6 +15,11 @@ public struct PCMSource: Sendable {
     public init(samples: [Float]) {
         storage = .memory(samples)
         count = samples.count
+    }
+
+    init(recording: FileHandle, count: Int) {
+        self.count = count
+        storage = .file(recording)
     }
 
     init(file: FileHandle) throws {

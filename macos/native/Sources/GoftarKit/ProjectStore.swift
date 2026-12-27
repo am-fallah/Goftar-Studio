@@ -84,7 +84,8 @@ public final class ProjectStore: @unchecked Sendable {
     private func colText(_ stmt: OpaquePointer, _ idx: Int32) -> String { sqlite3_column_text(stmt, idx).map { String(cString: $0) } ?? "" }
     private func colOptText(_ stmt: OpaquePointer, _ idx: Int32) -> String? { sqlite3_column_type(stmt, idx) == SQLITE_NULL ? nil : colText(stmt, idx) }
 
-    public func save(_ project: Project) throws {
+    /// A recovered take must never overwrite an existing project or its edits.
+    public func save(_ project: Project, insertOnly: Bool = false) throws {
         try queue.sync {
             let h = try openLocked()
             try exec(h, "BEGIN IMMEDIATE")
@@ -93,9 +94,11 @@ public final class ProjectStore: @unchecked Sendable {
                 let langJSON = String(data: try enc.encode(project.language), encoding: .utf8) ?? "{}"
                 let cueSettingsJSON = String(data: try enc.encode(project.cueSettings), encoding: .utf8) ?? "{}"
                 let cuesJSON: String? = project.cues.flatMap { try? enc.encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
-                let upsert = """
+                let insert = """
                 INSERT INTO projects(id,name,created_at,updated_at,kind,source_name,source_path,media_path,duration,language_json,model_id,quality,refined,offset,cues_json,cue_settings_json,status,snippet)
                 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """
+                let update = """
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at, kind=excluded.kind,
                   source_name=excluded.source_name, source_path=excluded.source_path, media_path=excluded.media_path,
                   duration=excluded.duration, language_json=excluded.language_json, model_id=excluded.model_id,
@@ -103,6 +106,7 @@ public final class ProjectStore: @unchecked Sendable {
                   cue_settings_json=excluded.cue_settings_json, status=excluded.status, snippet=excluded.snippet
                 """
                 var stmt: OpaquePointer?
+                let upsert = insertOnly ? insert : insert + " " + update
                 guard sqlite3_prepare_v2(h, upsert, -1, &stmt, nil) == SQLITE_OK, let st = stmt else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h))) }
                 defer { sqlite3_finalize(st) }
                 bindText(st, 1, project.id); bindText(st, 2, project.name)
@@ -200,6 +204,22 @@ public final class ProjectStore: @unchecked Sendable {
         return out
     }
 
+    public func referencesMedia(_ path: String) throws -> Bool {
+        try queue.sync {
+            let h = try openLocked()
+            var statement: OpaquePointer?
+            guard sqlite3_prepare_v2(h, "SELECT 1 FROM projects WHERE media_path=? LIMIT 1", -1, &statement, nil) == SQLITE_OK,
+                  let statement else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h))) }
+            defer { sqlite3_finalize(statement) }
+            bindText(statement, 1, path)
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW: return true
+            case SQLITE_DONE: return false
+            default: throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h)))
+            }
+        }
+    }
+
     public func load(_ id: String) throws -> Project? {
         try queue.sync {
             let h = try openLocked()
@@ -208,7 +228,9 @@ public final class ProjectStore: @unchecked Sendable {
             guard sqlite3_prepare_v2(h, sql, -1, &stmt, nil) == SQLITE_OK, let st = stmt else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h))) }
             defer { sqlite3_finalize(st) }
             bindText(st, 1, id)
-            guard sqlite3_step(st) == SQLITE_ROW else { return nil }
+            let result = sqlite3_step(st)
+            if result == SQLITE_DONE { return nil }
+            guard result == SQLITE_ROW else { throw ProjectStoreError.sql(String(cString: sqlite3_errmsg(h))) }
             let segs = loadSegments(h, projectId: id)
             return decodeProject(st, segments: segs)
         }

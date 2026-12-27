@@ -21,7 +21,7 @@ extension AppState {
     var modelsInTransition: Bool { modelsProvisioning || installingModelID != nil || reloadingModels }
 
     var canChangeModels: Bool {
-        !modelsInTransition && verifyingIDs.isEmpty && !checkingUpdates &&
+        !modelsInTransition && recoveryWork == nil && verifyingIDs.isEmpty && !checkingUpdates &&
             !liveStatus.isActive && !queueProcessing && activeJobCount == 0
     }
 

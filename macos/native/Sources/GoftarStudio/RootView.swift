@@ -44,6 +44,13 @@ struct RootView: View {
             }
         }
         .animation(app.reduceMotion ? nil : .easeOut(duration: 0.18), value: app.toast)
+        .sheet(isPresented: _app.projectedValue.showRecovery) {
+            RecoverySheet()
+                .environmentObject(app)
+                .environment(\.theme, theme)
+                .environment(\.layoutDirection, app.isRTL ? .rightToLeft : .leftToRight)
+                .interactiveDismissDisabled()
+        }
         .sheet(isPresented: _app.projectedValue.showAbout) {
             AboutSheet().environmentObject(app).environment(\.theme, theme).environment(\.layoutDirection, app.isRTL ? .rightToLeft : .leftToRight)
         }

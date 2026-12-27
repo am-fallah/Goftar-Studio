@@ -67,7 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let app = AppDelegate.sharedState else { return .terminateNow }
-        guard app.flushSave() else { return .terminateCancel }
+        guard app.recoveryWork == nil, app.flushSave() else { return .terminateCancel }
         guard app.liveStatus.isActive || app.liveSaving || app.hasPendingTake else { return .terminateNow }
         app.go(.live)
         let alert = NSAlert()
@@ -154,7 +154,11 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button(app.t("live.new")) { app.go(.live); if app.screen == .live { app.beginNewLiveRecording() } }
                 .keyboardShortcut("n", modifiers: .command)
-                .disabled(app.liveStatus.isActive || app.liveSaving || app.modelsInTransition)
+                .disabled(app.liveStatus.isActive || app.liveSaving || app.modelsInTransition || app.showRecovery)
+            if app.postponedRecovery {
+                Button(app.t("recovery.menu")) { Task { await app.discoverRecordings() } }
+                    .disabled(app.liveStatus.isActive || app.liveSaving || app.hasPendingTake || app.modelsInTransition)
+            }
             Button(app.t("media.importAction")) { app.importPanel() }
                 .keyboardShortcut("o", modifiers: .command)
             Button(app.tOr("library.importBackup", "Import Transcript Backup…", "ورود پشتیبان متن…")) { app.importBackupPanel() }

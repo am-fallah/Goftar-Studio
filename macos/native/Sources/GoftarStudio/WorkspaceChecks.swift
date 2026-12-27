@@ -96,16 +96,15 @@ extension PhaseFourChecks {
         let speech = try await AudioDecoder.decode(url: fixtures.appendingPathComponent("audio/fa-scientists.wav"))
         let pcm = try speech.pcm.read(0..<speech.pcm.count)
         try await app.startFixture(language: "fa")
-        app.pushFixture(Array(pcm.prefix(32_000)))
-        await app.take.draining?.value
+        try await app.feedMeasuredFixture(Array(pcm.prefix(32_000)))
         try check(app.liveStatus == .listening && app.queueProcessing && app.jobs[1].status == .transcribing,
                   "File recognition leaves the live recognizer responsive")
         app.cancelJob(app.jobs[1].id)
         try await wait("Active recognition is cancellable") { !self.app.queueProcessing && self.app.jobs.last?.status == .cancelled }
-        app.pushFixture(Array(pcm.dropFirst(32_000)))
+        try await app.feedMeasuredFixture(Array(pcm.dropFirst(32_000)))
         app.stopLive()
         try await wait("Live dictation completes after cancelling only the file job") { self.app.liveStatus == .completed }
-        try check(app.take.pcm == pcm && app.liveWordCounts.committed > 0 && app.liveError == nil,
+        try check(app.fixturePCMMatches(pcm) && app.liveWordCounts.committed > 0 && app.liveError == nil,
                   "Cancelling a file preserves live audio and committed speech")
         try check(app.discardLiveTake(), "Concurrent test take discarded")
         try check(try app.projectStore.all().count == 4, "Recognition cancellation cannot save a partial project")

@@ -1,5 +1,5 @@
-// A take owns its captured PCM, inference tasks and pending file. The editor's
-// selected project and its debounce timer are intentionally independent.
+// The recording clock, waveform and inference cursor advance only when audio
+// has reached the journal. Editing an unrelated project cannot save a take.
 import Foundation
 import AppKit
 import GoftarKit
@@ -11,18 +11,20 @@ enum TakeAction: String, Identifiable {
 
 @MainActor
 final class LiveTakeSession {
+    let id = UUID()
     var captureID = UUID()
-    var pcm: [Float] = []
-    var pending: [[Float]] = []
-    var meter = WaveformLevels()
+    var input: RecordingInput?
+    var options: RecordingSettings?
+    var count = 0
+    var readPosition = 0
     var sessionReady = false
-    var model = "fa"
-    var language = "fa"
     var modelFailed = false
+    var checkpointFailed = false
+    var observing: Task<Void, Never>?
     var draining: Task<Void, Never>?
     var detecting: Task<Void, Never>?
     var project: Project?
-    var file = AppPaths.mediaDir.appendingPathComponent("take-\(UUID().uuidString).wav")
+    var file: URL { AppPaths.mediaDir.appendingPathComponent("take-\(id.uuidString).wav") }
 }
 
 extension AppState {
@@ -33,7 +35,7 @@ extension AppState {
     }
 
     var hasPendingTake: Bool {
-        liveStatus == .completed && liveSavedProjectID == nil && take.project != nil
+        (liveStatus == .completed || liveStatus == .nosignal) && liveSavedProjectID == nil && take.project != nil
     }
 
     var outputProject: Project? { screen == .live ? liveProject : selectedProject }
@@ -49,8 +51,9 @@ extension AppState {
     }
 
     func resetLiveState() {
-        guard !hasPendingTake, !liveSaving else { return }
+        guard !liveStatus.isActive, !hasPendingTake, !liveSaving else { return }
         capture.stop()
+        take.observing?.cancel()
         take.draining?.cancel()
         take.detecting?.cancel()
         take = LiveTakeSession()
@@ -83,7 +86,7 @@ extension AppState {
     }
 
     func beginNewLiveRecording() {
-        guard !liveStatus.isActive, !liveSaving, !modelsInTransition else { return }
+        guard !liveStatus.isActive, !liveSaving, !modelsInTransition, !showRecovery, !scanningRecovery else { return }
         if hasPendingTake {
             pendingTakeAction = .startRecording
             return
@@ -93,17 +96,44 @@ extension AppState {
         Task { await startCapture(resuming: false) }
     }
 
+    private func prepareRecording(language: String) async throws {
+        let current = take
+        let fallback = installedModels.first(where: { $0.id == settings.lastModel }) ?? installedModels.first
+        let model = language == "auto" ? fallback?.id ?? "fa" : pickModel(forLanguage: language)
+        current.options = RecordingSettings(
+            requestedLanguage: language,
+            candidates: languageCandidates(for: model, preferred: settings.preferredLanguages),
+            language: language == "auto" ? fallback?.model?.langs.first?.code ?? "fa" : language,
+            model: model, quality: liveQuality, lowCPU: settings.liveLowCpu, cues: settings.cueSettings)
+        if language != "auto" { try await startSession(language: language) }
+        guard let options = current.options else { throw RecordingIssue.unavailable }
+        let id = current.id
+        let journal = try await Task.detached(priority: .userInitiated) {
+            try RecordingJournal.create(id: id, settings: options)
+        }.value
+        let input = RecordingInput(journal: journal)
+        current.input = input
+        let stream = input.updates
+        current.observing = Task { [weak self, weak current] in
+            for await update in stream {
+                guard let self, let current, current === self.take else { break }
+                self.receive(update)
+            }
+        }
+    }
+
     private func startSession(language: String) async throws {
+        let current = take
+        guard var options = current.options else { throw RecordingIssue.unavailable }
         let model = pickModel(forLanguage: language)
-        guard installedModels.contains(where: { m in m.id == model && m.model?.langs.contains(where: { $0.code == language }) == true }) else {
+        guard installedModels.contains(where: { $0.id == model && $0.model?.langs.contains(where: { $0.code == language }) == true }) else {
             throw EngineError(t("media.missingModel"))
         }
-        let current = take
-        current.model = model
-        current.language = language
-        let resolved = try await engine.liveStart(modelId: model, language: language, beam: liveQuality.beam, lowCpu: settings.liveLowCpu)
+        options.model = model
+        options.language = try await engine.liveStart(modelId: model, language: language,
+                                                      beam: options.quality.beam, lowCpu: options.lowCPU)
         guard current === take, !Task.isCancelled else { throw CancellationError() }
-        current.language = resolved
+        current.options = options
         current.sessionReady = true
         engineLoaded = engine.loadedModelIDs()
     }
@@ -114,77 +144,84 @@ extension AppState {
         current.captureID = id
         refreshInputDevices()
         do {
-            if !resuming, liveLanguageOption != "auto" { try await startSession(language: liveLanguageOption) }
-            guard current === take, id == current.captureID else { return }
+            if !resuming { try await prepareRecording(language: liveLanguageOption) }
+            guard current === take, current.captureID == id, let input = current.input else { return }
+            input.activate(id)
             try await capture.start(
                 deviceUID: settings.inputDeviceUID,
-                onChunk: { [weak self] chunk in
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.take.captureID == id else { return }
-                        self.handleLiveChunk(chunk)
-                    }
-                },
-                onError: { [weak self] message in
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.take.captureID == id else { return }
-                        self.handleCaptureFailure(message)
-                    }
-                }
+                onChunk: { input.submit($0, id: id) },
+                onError: { input.interrupt($0, id: id) }
             )
             if current === take, current.captureID == id, liveStatus == .starting { liveStatus = .listening }
         } catch {
             guard current === take, current.captureID == id else { return }
             capture.stop()
-            if resuming && !current.pcm.isEmpty {
-                liveError = error.localizedDescription
+            liveError = error.localizedDescription
+            if resuming {
+                current.input?.pause()
                 liveStatus = .paused
+                return
+            }
+            current.input?.finish()
+            await current.observing?.value
+            if current.count > 0 {
+                liveStatus = .processing
+                await finishLive()
                 return
             }
             await engine.liveCancel()
             engineLoaded = await engine.trimIdleModels()
             current.sessionReady = false
-            liveError = error.localizedDescription
+            await removeEmptyJournal()
             if case AudioError.microphoneDenied = error { liveStatus = .denied } else { liveStatus = .error }
         }
     }
 
-    private func handleCaptureFailure(_ message: String) {
-        guard liveStatus == .starting || liveStatus == .listening || liveStatus == .paused else { return }
-        liveError = message
-        finishCapture()
+    private func removeEmptyJournal() async {
+        guard let journal = take.input?.journal else { return }
+        await Task.detached { [projectStore] in
+            if (try? journal.sampleCount()) == 0 { try? journal.discard(store: projectStore) }
+        }.value
+        take.input = nil
     }
 
-    private func handleLiveChunk(_ chunk: [Float]) {
-        guard (liveStatus == .listening || liveStatus == .starting), !chunk.isEmpty else { return }
-        take.pcm.append(contentsOf: chunk)
-        liveElapsed = Double(take.pcm.count) / 16_000
-        take.meter.ingest(samples: chunk, barSamples: WaveformLevels.liveWindow)
-        liveWaveform = take.meter.snapshot
-        if take.sessionReady {
-            take.pending.append(chunk)
-            drainLive()
-        } else if take.pcm.count >= 48_000 {
-            startAutoDetect()
+    private func receive(_ update: RecordingInput.Update) {
+        if update.count > take.count {
+            take.count = update.count
+            liveElapsed = Double(update.count) / 16_000
+            liveWaveform = update.waveform
+            if take.sessionReady { drainLive() }
+            else if update.count >= 48_000 { startAutoDetect() }
+        }
+        if let issue = update.issue {
+            liveError = issue.localizedDescription
+            if liveStatus == .starting || liveStatus == .listening || liveStatus == .paused {
+                finishCapture()
+            }
         }
     }
 
     private func startAutoDetect() {
-        guard !take.sessionReady, take.detecting == nil, !take.modelFailed else { return }
         let current = take
-        let sample = Array(current.pcm.prefix(480_000))
-        let candidate = installedModels.first(where: { $0.id == settings.lastModel }) ?? installedModels.first
-        let candidates = languageCandidates(for: candidate?.id ?? "fa", preferred: settings.preferredLanguages)
+        guard !current.sessionReady, current.detecting == nil, !current.modelFailed,
+              let options = current.options, options.requestedLanguage == "auto",
+              let journal = current.input?.journal else { return }
+        let source = journal.source(through: current.count)
         current.detecting = Task { [weak self] in
             defer { current.detecting = nil }
             guard let self else { return }
-            let detection = try? await engine.detectLanguage(pcm: sample, candidates: candidates)
-            guard !Task.isCancelled, self.take === current else { return }
-            let language = detection?.language ?? candidate?.model?.langs.first?.code ?? "fa"
             do {
-                try await startSession(language: language)
+                let sample = try await Task.detached { try source.read(0..<min(source.count, 48_000)) }.value
+                let detection = try? await engine.detectLanguage(pcm: sample, candidates: options.candidates)
+                guard !Task.isCancelled, self.take === current else { return }
+                try await startSession(language: detection?.language ?? options.language)
                 liveDetectedLanguage = detection?.language
-                // Include every sample that arrived while identification ran.
-                current.pending.append(current.pcm)
+                current.options?.detected = detection?.language
+                if let resolved = current.options {
+                    do { try await Task.detached { try journal.update(resolved) }.value }
+                    catch { liveStorageError = t("recording.checkpoint") }
+                }
+                // The cursor is still at zero. No copy of the pre-roll is required.
                 drainLive()
             } catch {
                 current.modelFailed = true
@@ -193,26 +230,43 @@ extension AppState {
         }
     }
 
-    private func applyLive(_ events: [LiveEvent]) {
+    private func applyLive(_ events: [LiveEvent]) async {
         guard !events.isEmpty else { return }
+        // Provisional words never enter the recovery log. Avoid copying and
+        // re-segmenting the complete transcript on a partial-only update.
+        guard events.contains(where: { $0.isCommit || $0.isReplace }) else {
+            if let last = events.last(where: \.isPartial) { livePartial = (last.open ?? []) + (last.tail ?? []) }
+            return
+        }
         _ = AsrEngine.applyLiveEvents(events, committed: &liveCommitted, partial: &livePartial)
+        guard !take.checkpointFailed, let journal = take.input?.journal else { return }
+        do {
+            try await Task.detached(priority: .userInitiated) { try journal.checkpoint(events) }.value
+        } catch {
+            take.checkpointFailed = true
+            liveStorageError = t("recording.checkpoint")
+        }
     }
 
     private func drainLive() {
-        guard take.draining == nil else { return }
         let current = take
+        guard current.sessionReady, !current.modelFailed, current.draining == nil,
+              current.readPosition < current.count, let journal = current.input?.journal else { return }
         current.draining = Task { [weak self] in
             defer { current.draining = nil }
             guard let self else { return }
-            while !current.pending.isEmpty, !Task.isCancelled {
-                let chunk = current.pending.removeFirst()
+            while current.readPosition < current.count, !Task.isCancelled {
+                let end = min(current.readPosition + 16_000, current.count)
                 do {
-                    let events = try await engine.livePush(chunk)
+                    let events = try await engine.livePush(source: journal.source(through: end),
+                                                           range: current.readPosition..<end)
                     guard self.take === current else { return }
-                    applyLive(events)
+                    current.readPosition = end
+                    await applyLive(events)
                 } catch {
                     current.modelFailed = true
                     liveError = error.localizedDescription
+                    return
                 }
             }
         }
@@ -221,6 +275,7 @@ extension AppState {
     func pauseLive() {
         guard liveStatus == .listening else { return }
         take.captureID = UUID()
+        take.input?.pause()
         capture.stop()
         liveStatus = .paused
     }
@@ -239,96 +294,88 @@ extension AppState {
 
     private func finishCapture() {
         take.captureID = UUID()
-        capture.stop()
         liveStatus = .processing
+        take.input?.finish()
+        capture.stop()
         Task { await finishLive() }
     }
 
     private func finishLive() async {
         let current = take
-        if !current.sessionReady && liveLanguageOption == "auto" && current.pcm.count >= 8_000 {
-            // Short auto-language takes may end before the three-second trigger.
-            startAutoDetect()
-        }
+        // Wait for the writer's final fence, then drain every remaining sample
+        // before asking TinyASR to refine the final open sentence.
+        await current.observing?.value
+        if !current.sessionReady && current.count >= 8_000 { startAutoDetect() }
         await current.detecting?.value
+        drainLive()
         await current.draining?.value
         if current.sessionReady {
-            do {
-                let events = try await engine.liveFinish()
-                applyLive(events)
-            } catch {
+            do { await applyLive(try await engine.liveFinish()) }
+            catch {
                 current.modelFailed = true
                 liveError = error.localizedDescription
+                await engine.liveCancel()
             }
         }
         current.sessionReady = false
         engineLoaded = await engine.trimIdleModels()
         livePartial = []
-        liveElapsed = Double(current.pcm.count) / 16_000
-        guard current.pcm.count >= 8_000 else {
+        guard current.count > 0, let journal = current.input?.journal, var options = current.options else {
+            await removeEmptyJournal()
             liveStatus = liveError == nil ? .nosignal : .error
             return
         }
 
-        let segments = segmentsFromWords(liveCommitted)
-        let stamp = Date()
+        let source = journal.source(through: current.count)
+        liveElapsed = source.duration
+        options.refined = !current.modelFailed && current.readPosition == current.count
+        current.options = options
+        let words = liveCommitted
+        let result = await Task.detached(priority: .userInitiated) { [options] in
+            let metadataOK = (try? journal.update(options)) != nil
+            let overview = (try? WaveformSnapshot.overview(source)) ?? .empty
+            return (overview, segmentsFromWords(words), metadataOK)
+        }.value
+        if !result.2 { liveStorageError = t("recording.checkpoint") }
+        liveWaveform = result.0
+        current.project = recordingProject(journal: journal, options: options, duration: source.duration, segments: result.1)
+        do { try await Task.detached(priority: .userInitiated) { try journal.prepareWAV() }.value }
+        catch { liveStorageError = t("live.writeError") }
+        liveStatus = current.count < 8_000 && liveError == nil ? .nosignal : .completed
+    }
+
+    func recordingProject(journal: RecordingJournal, options: RecordingSettings,
+                          duration: Double, segments: [Segment]) -> Project {
         let df = DateFormatter()
         df.locale = Locale(identifier: settings.uiLanguage.localeIdentifier)
         df.dateFormat = isRTL ? "d MMM، HH:mm" : "MMM d, HH:mm"
-        let name = t("live.projectName", ["time": df.string(from: stamp)])
-        let project = Project(
-            name: name, createdAt: stamp, updatedAt: stamp, kind: .recording, sourceName: name + ".wav",
-            sourcePath: nil, mediaPath: current.file.path, duration: liveElapsed,
-            language: LanguageInfo(asr: current.language, detected: liveDetectedLanguage, confidence: nil),
-            modelId: current.model, quality: liveQuality, refined: !current.modelFailed,
-            offset: 0, segments: segments, cues: nil, cueSettings: settings.cueSettings,
-            status: .ready, snippet: makeSnippet(segments)
+        let name = t("live.projectName", ["time": df.string(from: options.started)])
+        return Project(
+            id: journal.projectID, name: name, createdAt: options.started, updatedAt: Date(),
+            kind: .recording, sourceName: name + ".wav", mediaPath: journal.mediaURL.path, duration: duration,
+            language: LanguageInfo(asr: options.language, detected: options.detected),
+            modelId: options.model, quality: options.quality, refined: options.refined,
+            segments: segments, cueSettings: options.cues, status: .ready, snippet: makeSnippet(segments)
         )
-        let source = PCMSource(samples: current.pcm)
-        liveWaveform = await Task.detached { (try? WaveformSnapshot.overview(source)) ?? .empty }.value
-        current.project = project
-        do { try await ensureTakeFile() }
-        catch { liveStorageError = t("live.writeError") }
-        liveStatus = .completed
-    }
-
-    private func ensureTakeFile() async throws {
-        let url = take.file
-        let samples = take.pcm
-        guard !samples.isEmpty else { throw AudioError.storage }
-        try await Task.detached(priority: .userInitiated) {
-            try AppPaths.ensure()
-            let size = 44 + samples.count * 2
-            // URL can cache a missing or previously occupied destination.
-            // Query the file system after each atomic rename, including a retry.
-            func complete() -> Bool {
-                guard let info = try? FileManager.default.attributesOfItem(atPath: url.path) else { return false }
-                return info[.type] as? FileAttributeType == .typeRegular && (info[.size] as? NSNumber)?.intValue == size
-            }
-            if complete() { return }
-            try WAVWriter.write(samples: samples, to: url)
-            guard complete() else { throw AudioError.storage }
-        }.value
     }
 
     @discardableResult
     func saveLiveTake() async -> String? {
-        guard liveStatus == .completed, !liveSaving else { return nil }
+        guard liveStatus == .completed || liveStatus == .nosignal, !liveSaving else { return nil }
         if let id = liveSavedProjectID { return id }
-        guard var project = take.project else { return nil }
+        guard var project = take.project, let journal = take.input?.journal else { return nil }
         liveSaving = true
         defer { liveSaving = false }
         do {
-            try await ensureTakeFile()
             project.updatedAt = Date()
-            let value = project
-            try await Task.detached(priority: .userInitiated) { [projectStore] in try projectStore.save(value) }.value
-            // Only a completed SQLite transaction is a save. Retain the PCM and
-            // the same project ID on every failure so retry cannot duplicate it.
+            try await Task.detached(priority: .userInitiated) { [projectStore, project] in
+                try journal.save(project, store: projectStore)
+            }.value
             take.project = project
-            take.pcm.removeAll()
+            take.input = nil
             liveStorageError = nil
             liveSavedProjectID = project.id
+            liveStatus = .completed
             refreshProjects()
             return project.id
         } catch {
@@ -361,15 +408,10 @@ extension AppState {
     @discardableResult
     func discardLiveTake() -> Bool {
         guard hasPendingTake, !liveSaving else { return false }
-        let url = take.file.standardizedFileURL
-        guard url.deletingLastPathComponent().path == AppPaths.mediaDir.standardizedFileURL.path,
-              !projects.contains(where: { $0.mediaPath == url.path }) else { return false }
+        guard let journal = take.input?.journal else { return false }
         do {
-            if FileManager.default.fileExists(atPath: url.path) {
-                let info = try FileManager.default.attributesOfItem(atPath: url.path)
-                guard info[.type] as? FileAttributeType == .typeRegular else { throw AudioError.storage }
-                try FileManager.default.removeItem(at: url)
-            }
+            try journal.discard(store: projectStore)
+            take.input = nil
             take.project = nil
             resetLiveState()
             return true
@@ -380,19 +422,49 @@ extension AppState {
     }
 
     #if GOFTAR_REVIEW
-    // Route fixture PCM through the actual live session and state transitions.
-    // These entry points cannot request permission or activate a microphone.
+    // No microphone access or permission requests on these fixture paths.
     func startFixture(language: String) async throws {
-        guard !hasPendingTake, !liveStatus.isActive, !liveSaving else { throw EngineError("Unresolved take") }
+        guard !hasPendingTake, !liveStatus.isActive, !liveSaving, !showRecovery else { throw EngineError("Unresolved take") }
         resetLiveState()
         liveLanguageOption = language
         liveStatus = .starting
-        if language != "auto" { try await startSession(language: language) }
+        try await prepareRecording(language: language)
+        take.input?.activate(take.captureID)
         liveStatus = .listening
     }
 
-    func pushFixture(_ samples: [Float]) { handleLiveChunk(samples) }
-    func resumeFixture() { if liveStatus == .paused { liveStatus = .listening } }
-    func interruptFixture(_ reason: String) { handleCaptureFailure(reason) }
+    @discardableResult
+    func pushFixture(_ samples: [Float]) -> Bool {
+        take.input?.submit(samples, id: take.captureID) ?? false
+    }
+
+    func feedMeasuredFixture(_ samples: [Float]) async throws {
+        guard let input = take.input else { throw EngineError("No recording") }
+        for start in stride(from: 0, to: samples.count, by: 1600) {
+            let frame = Array(samples[start..<min(start + 1600, samples.count)])
+            guard pushFixture(frame) else { throw EngineError("Fixture admission failed") }
+            let expected = await input.written()
+            while take.count < expected && liveStatus == .listening { await Task.yield() }
+            await take.draining?.value
+        }
+    }
+
+    func fixturePCMMatches(_ samples: [Float]) -> Bool {
+        guard let journal = take.input?.journal, take.count == samples.count else { return false }
+        let source = journal.source(through: take.count)
+        for start in stride(from: 0, to: source.count, by: 16_000) {
+            let range = start..<min(source.count, start + 16_000)
+            guard let actual = try? source.read(range), actual.elementsEqual(samples[range]) else { return false }
+        }
+        return true
+    }
+
+    func resumeFixture() {
+        guard liveStatus == .paused else { return }
+        take.input?.activate(take.captureID)
+        liveStatus = .listening
+    }
+
+    func interruptFixture(_ reason: String) { take.input?.interrupt(reason, id: take.captureID) }
     #endif
 }

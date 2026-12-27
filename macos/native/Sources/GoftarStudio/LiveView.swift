@@ -311,10 +311,19 @@ struct LiveView: View {
                     }
                     .buttonStyle(CarbonButtonStyle(variant: .primary))
                 }
-                Button(app.t("live.recover")) { app.resetLiveState() }
-                    .buttonStyle(CarbonButtonStyle(variant: denied ? .secondary : .primary))
+                if app.hasPendingTake {
+                    Button(app.t("live.discard")) { app.pendingTakeAction = .discard }
+                        .buttonStyle(CarbonButtonStyle(variant: .secondary))
+                    Button(app.t("live.save")) { Task { await app.saveLiveTake() } }
+                        .buttonStyle(CarbonButtonStyle(variant: .primary))
+                } else {
+                    Button(app.t("live.recover")) { app.resetLiveState() }
+                        .buttonStyle(CarbonButtonStyle(variant: denied ? .secondary : .primary))
+                }
             }
+            .disabled(app.liveSaving)
             .padding(.top, 8)
+            if let message = app.liveStorageError { notice(message) }
         }
         .padding(.horizontal, 24)
     }

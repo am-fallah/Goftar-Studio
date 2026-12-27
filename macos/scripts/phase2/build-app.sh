@@ -15,6 +15,12 @@ if [ "$REVIEW" = 0 ]; then
   APP="$ROOT/build/phase4.1/standard/Goftar Studio.app"
 fi
 
+LIB="$NATIVE/vendor/libtinyasr.a"
+PATCH_HASH="$(shasum -a 256 < "$NATIVE/Patches/tinyasr-session.patch")"
+if [ ! -s "$LIB" ] || [ ! -f "$LIB.patch-sha256" ] || [ "$(cat "$LIB.patch-sha256")" != "$PATCH_HASH" ]; then
+  "$ROOT/scripts/phase2/build-tinyasr.sh"
+fi
+
 echo "==> Preparing the local media reader"
 MEDIA="$ROOT/build/media-libraries"
 RECIPE="$(shasum -a 256 < "$ROOT/scripts/phase4/build-media.sh")"
