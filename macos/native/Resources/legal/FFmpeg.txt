@@ -16,7 +16,5 @@ The reader entry point is available under LGPL-2.1-or-later as well.
 The development project includes the exact release tarball, signature
 and key in ThirdParty/FFmpeg, native/Media/GoftarMedia.m, and the complete
 build and relink recipes in scripts/phase4/build-media.sh and link-media.sh.
-These accompany this private development candidate separately from runtime
-resources. The Goftar Studio application retains its GPL-3.0-or-later license.
-The older web implementation described in the original NOTICE has separate
-web-only components. Its WebAssembly media engine is not in the Mac app.
+These are included in the separate corresponding source archive.
+The Goftar Studio application retains its GPL-3.0-or-later license.

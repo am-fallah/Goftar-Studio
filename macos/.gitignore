@@ -4,6 +4,7 @@ node_modules/
 
 # Phase Two build outputs and fetched upstream sources (recreated by scripts/phase2)
 build/
+/release/
 native/.build/
 native/.swiftpm/
 vendor/

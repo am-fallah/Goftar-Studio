@@ -367,7 +367,7 @@ struct ScreenTopBar<Trailing: View>: View {
 
 enum BrandImage {
     static let appIcon: NSImage? = {
-        guard let url = Bundle.main.url(forResource: "AppIcon", withExtension: "png") else { return nil }
+        guard let url = Bundle.main.url(forResource: "Goftar", withExtension: "icns") else { return nil }
         return NSImage(contentsOf: url)
     }()
 }

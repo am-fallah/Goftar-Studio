@@ -947,10 +947,11 @@ final class AppState: ObservableObject {
     func saveExport(text: String, name: String, format: ExportFormat) {
         guard !text.isEmpty else { showToast(t("studio.previewEmpty")); return }
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = name
         panel.canCreateDirectories = true
         panel.isExtensionHidden = false
         if let type = UTType(filenameExtension: format.rawValue) { panel.allowedContentTypes = [type] }
+        // AppKit can append a dynamic extension such as .srt twice if the name comes first.
+        panel.nameFieldStringValue = name
         if panel.runModal() == .OK, let url = panel.url {
             do { try text.write(to: url, atomically: true, encoding: .utf8); showToast(t("studio.exportDone", ["name": url.lastPathComponent])) }
             catch { errorMessage = error.localizedDescription }

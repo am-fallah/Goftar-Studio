@@ -476,7 +476,11 @@ struct AboutContent: View {
                     Text(app.t("settings.licence")).font(app.font(11, .semibold)).foregroundStyle(theme.text3)
                     Text(app.t("settings.licenceBody")).font(app.font(12)).foregroundStyle(theme.text2).fixedSize(horizontal: false, vertical: true)
                     CreditRow(name: app.t("settings.licence"), licence: "GPL-3.0-or-later")
-                    Button { app.showLicences = true } label: {
+                    Button {
+                        // Both sheets use the same parent window. Release it first.
+                        if !embedded { app.showAbout = false }
+                        app.showLicences = true
+                    } label: {
                         HStack(spacing: 6) { CarbonIcon(name: "doc.text", size: 12); Text(app.t("settings.viewLicences")) }
                     }.buttonStyle(CarbonButtonStyle(variant: .secondary, compact: true))
                 }
@@ -492,7 +496,7 @@ struct AboutContent: View {
                     RowDivider()
                     InfoRow(label: app.t("settings.engine"), value: "TinyASR · API \(Int(tinyASRLibraryVersion())) · native arm64")
                     RowDivider()
-                    InfoRow(label: app.t("settings.minimumSystem"), value: "macOS \(AppInfo.minimumSystem)+ · arm64")
+                    InfoRow(label: app.t("settings.minimumSystem"), value: "\(AppInfo.minimumSystem)+ · arm64")
                     RowDivider()
                     InfoRow(label: app.t("settings.sourceCode"), value: AppInfo.upstreamRepo.replacingOccurrences(of: "https://", with: ""))
                 }

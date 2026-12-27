@@ -14,6 +14,15 @@ if [ "$REVIEW" = 0 ]; then
   # Keep a check of the normal target separate from the owner's development app.
   APP="$ROOT/build/phase4.1/standard/Goftar Studio.app"
 fi
+if [ "$#" -ne 0 ]; then
+  if [ "$#" -ne 2 ] || [ "$1" != --output ] || [ ! -d "$2" ]; then
+    echo "Usage: $0 [--output existing-directory]" >&2
+    exit 2
+  fi
+  # Packaging and installation checks must never replace a running app.
+  APP="$(cd "$2" && pwd)/Goftar Studio.app"
+  mkdir "$APP"
+fi
 
 LIB="$NATIVE/vendor/libtinyasr.a"
 PATCH_HASH="$(shasum -a 256 < "$NATIVE/Patches/tinyasr-session.patch")"
@@ -41,7 +50,7 @@ BIN="$NATIVE/.build/$CONFIG/GoftarStudio"
 [ -x "$BIN" ] || { echo "missing binary: $BIN" >&2; exit 1; }
 
 echo "==> Assembling bundle"
-rm -rf "$APP"
+if [ "$#" -eq 0 ]; then rm -rf "$APP"; fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Fonts" "$APP/Contents/Resources/legal" "$APP/Contents/Resources/Models"
 EXECUTABLE="$APP/Contents/MacOS/GoftarStudio"
 cp "$BIN" "$EXECUTABLE"
@@ -85,18 +94,8 @@ cp "$RES/Fonts/Vazirmatn-OFL.txt" "$APP/Contents/Resources/Fonts/Vazirmatn-OFL.t
 # Licence and attribution texts
 cp "$RES/legal/"*.txt "$APP/Contents/Resources/legal/"
 
-# Branding (approved Web 2.0 Graphite icon; symbol and colours unchanged)
-cp "$RES/AppIcon.png" "$APP/Contents/Resources/AppIcon.png"
-ICONSET="$ROOT/build/AppIcon.iconset"
-rm -rf "$ICONSET"
-mkdir -p "$ICONSET"
-for size in 16 32 128 256 512; do
-  sips -z $size $size "$RES/AppIcon.png" --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-  double=$((size * 2))
-  sips -z $double $double "$RES/AppIcon.png" --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
-done
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
-rm -rf "$ICONSET"
+# Preserve all ten supplied representations, including the tuned small sizes.
+cp "$RES/Goftar.icns" "$APP/Contents/Resources/Goftar.icns"
 
 # Engine assets shipped compressed: Persian v2 and English/Russian/Ukrainian packs plus helpers
 MODELS="$ROOT/vendor/tinyasr-src/models"
@@ -114,7 +113,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleExecutable</key>
   <string>GoftarStudio</string>
   <key>CFBundleIconFile</key>
-  <string>AppIcon</string>
+  <string>Goftar.icns</string>
   <key>CFBundleIdentifier</key>
   <string>com.goftarstudio.mac</string>
   <key>CFBundleInfoDictionaryVersion</key>
