@@ -1,6 +1,6 @@
 #!/bin/bash
 # Assembles the arm64 macOS application bundle for Goftar Studio from the SwiftPM build.
-# Requires only the Xcode Command Line Tools (swift, sips, iconutil, codesign, plutil).
+# Uses Apple Command Line Tools and the pinned media sources in ThirdParty.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -37,7 +37,24 @@ BIN="$NATIVE/.build/$CONFIG/GoftarStudio"
 echo "==> Assembling bundle"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Fonts" "$APP/Contents/Resources/legal" "$APP/Contents/Resources/Models"
-cp "$BIN" "$APP/Contents/MacOS/GoftarStudio"
+EXECUTABLE="$APP/Contents/MacOS/GoftarStudio"
+cp "$BIN" "$EXECUTABLE"
+
+# SwiftPM can add its toolchain's runpath even when all load commands name
+# system libraries. Remove it from the assembled copy. Leave SwiftPM's original
+# binary and symbols in place for development and crash symbolication.
+codesign --remove-signature "$EXECUTABLE"
+otool -l "$EXECUTABLE" | awk '/cmd LC_RPATH/ {
+  getline; getline; sub(/^[[:space:]]*path /, ""); sub(/ \(offset [0-9]+\)$/, ""); print
+}' | while IFS= read -r runpath; do
+  case "$runpath" in
+    /usr/lib/swift|@loader_path) ;;
+    /*/Developer/*|/Library/Developer/*|*.xctoolchain/*)
+      install_name_tool -delete_rpath "$runpath" "$EXECUTABLE" ;;
+    *) echo "Unexpected runtime search path: $runpath" >&2; exit 1 ;;
+  esac
+done
+if [ "$CONFIG" = release ]; then strip -S -x "$EXECUTABLE"; fi
 
 # Sign nested code before the outer bundle. No CLI, library directory or PATH lookup.
 mkdir -p "$APP/Contents/Helpers"
