@@ -1,0 +1,403 @@
+// Shared Carbon controls: buttons, pills, cards, search field, waveform and status marks.
+import SwiftUI
+import AppKit
+
+// MARK: - Button styles
+
+private struct ControlHover: ViewModifier {
+    private var hovered = SwiftUI.State(initialValue: false)
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(hovered.wrappedValue ? 0.055 : 0)).allowsHitTesting(false))
+            .onHover { hovered.wrappedValue = $0 }
+    }
+}
+
+private extension View {
+    func carbonHover() -> some View { modifier(ControlHover()) }
+}
+
+struct CarbonButtonStyle: ButtonStyle {
+    enum Variant { case primary, secondary, ghost, danger, record, subtle }
+    var variant: Variant = .secondary
+    var compact: Bool = false
+    var fullWidth: Bool = false
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    private var _enabled = SwiftUI.Environment(\.isEnabled)
+    private var enabled: Bool { _enabled.wrappedValue }
+
+    private var direction = SwiftUI.Environment(\.layoutDirection)
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(AppFont.font(for: direction.wrappedValue == .rightToLeft ? .fa : .en, size: compact ? 12.5 : 13.5, weight: .medium))
+            .lineLimit(1)
+            .padding(.horizontal, compact ? 10 : 14)
+            .padding(.vertical, compact ? 5 : 8)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .foregroundStyle(foreground)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(background(pressed: configuration.isPressed))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(border, lineWidth: variant == .ghost || variant == .primary || variant == .danger || variant == .record ? 0 : 1)
+            )
+            .opacity(enabled ? 1 : 0.45)
+            .contentShape(Rectangle())
+            .carbonHover()
+    }
+
+    private var foreground: Color {
+        switch variant {
+        case .primary, .danger, .record: return .white
+        case .secondary, .subtle: return theme.text
+        case .ghost: return theme.accentText
+        }
+    }
+    private var border: Color {
+        switch variant {
+        case .secondary, .subtle: return theme.hairlineStrong
+        default: return .clear
+        }
+    }
+    private func background(pressed: Bool) -> Color {
+        switch variant {
+        case .primary: return pressed ? theme.action.opacity(0.84) : theme.action
+        case .danger: return Color(hex: pressed ? "#A92232" : "#C52939")
+        case .record: return Color(hex: pressed ? "#BA2C38" : "#D33240")
+        case .secondary: return pressed ? theme.control : theme.raised
+        case .subtle: return pressed ? theme.raised : theme.control
+        case .ghost: return pressed ? theme.accentSoft : .clear
+        }
+    }
+}
+
+struct CarbonIconButtonStyle: ButtonStyle {
+    var size: CGFloat = 28
+    var prominent: Bool = false
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    private var _enabled = SwiftUI.Environment(\.isEnabled)
+    private var enabled: Bool { _enabled.wrappedValue }
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: size * 0.46, weight: .medium))
+            .foregroundStyle(prominent ? theme.accentText : theme.text2)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(configuration.isPressed ? theme.hover : (prominent ? theme.accentSoft : Color.clear))
+            )
+            .opacity(enabled ? 1 : 0.4)
+            .contentShape(Rectangle())
+            .carbonHover()
+    }
+}
+
+// MARK: - Pills and marks
+
+struct Pill: View {
+    let text: String
+    var tint: Color? = nil
+    var filled: Bool = false
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    var body: some View {
+        let c = tint ?? theme.text2
+        Text(text)
+            .font(.system(size: 11, weight: .medium))
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .foregroundStyle(filled ? .white : c)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(filled ? c : c.opacity(theme.isDark ? 0.18 : 0.11))
+            )
+    }
+}
+
+struct StatusDot: View {
+    let color: Color
+    var size: CGFloat = 7
+    var body: some View {
+        Circle().fill(color).frame(width: size, height: size)
+    }
+}
+
+struct Hairline: View {
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    var body: some View { Rectangle().fill(theme.hairline).frame(height: 1) }
+}
+
+// MARK: - Cards
+
+struct CarbonCard<Content: View>: View {
+    var padding: CGFloat = 0
+    var fill: Color? = nil
+    var radius: CGFloat = 10
+    @ViewBuilder var content: () -> Content
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    var body: some View {
+        content()
+            .padding(padding)
+            .background(RoundedRectangle(cornerRadius: radius, style: .continuous).fill(fill ?? theme.raised))
+            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
+    }
+}
+
+struct SectionLabel: View {
+    let text: String
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    private var _app = SwiftUI.EnvironmentObject<AppState>()
+    private var app: AppState { _app.wrappedValue }
+    var trailing: String? = nil
+    var body: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(app.settings.uiLanguage == .fa ? text : text.uppercased())
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(app.settings.uiLanguage == .fa ? 0 : 0.4)
+                .foregroundStyle(theme.text3)
+            Spacer()
+            if let t = trailing {
+                Text(t).font(.system(size: 11.5)).foregroundStyle(theme.text3)
+            }
+        }
+    }
+}
+
+// MARK: - Icon helper
+
+struct CarbonIcon: View {
+    let name: String
+    var size: CGFloat = 14
+    var weight: Font.Weight = .medium
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: size, weight: weight))
+            .symbolRenderingMode(.monochrome)
+            .frame(width: size + 4, height: size + 4)
+    }
+}
+
+// MARK: - Search field
+
+struct CarbonSearchField: View {
+    let placeholder: String
+    private let _text: SwiftUI.Binding<String>
+    private var text: String {
+        get { _text.wrappedValue }
+        nonmutating set { _text.wrappedValue = newValue }
+    }
+    var width: CGFloat? = 220
+    init(placeholder: String, text: SwiftUI.Binding<String>, width: CGFloat? = 220) {
+        self.placeholder = placeholder
+        self._text = text
+        self.width = width
+    }
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    private var _app = SwiftUI.EnvironmentObject<AppState>()
+    private var app: AppState { _app.wrappedValue }
+    var body: some View {
+        HStack(spacing: 6) {
+            CarbonIcon(name: "magnifyingglass", size: 12.5).foregroundStyle(theme.text3)
+            TextField(placeholder, text: _text)
+                .textFieldStyle(.plain)
+                .font(app.font(13))
+                .foregroundStyle(theme.text)
+            if !text.isEmpty {
+                Button { text = "" } label: {
+                    CarbonIcon(name: "xmark.circle.fill", size: 12.5).foregroundStyle(theme.text3)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(width: width, height: 29)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(theme.raised))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
+    }
+}
+
+// MARK: - Toggle / segmented controls matching Carbon
+
+struct CarbonToggleStyle: ToggleStyle {
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { configuration.isOn.toggle() }
+            else { withAnimation(.easeInOut(duration: 0.14)) { configuration.isOn.toggle() } }
+        } label: {
+            ZStack(alignment: configuration.isOn ? .trailing : .leading) {
+                Capsule().fill(configuration.isOn ? theme.accent : theme.hairlineStrong).frame(width: 36, height: 21)
+                Circle().fill(Color.white).frame(width: 17, height: 17).padding(2)
+                    .shadow(color: .black.opacity(0.15), radius: 1, y: 0.5)
+            }
+        }
+        .buttonStyle(.plain)
+        .labelsHidden()
+    }
+}
+
+struct CarbonSegmented<T: Hashable>: View {
+    let options: [(T, String)]
+    private let _selection: SwiftUI.Binding<T>
+    private var selection: T {
+        get { _selection.wrappedValue }
+        nonmutating set { _selection.wrappedValue = newValue }
+    }
+    init(options: [(T, String)], selection: SwiftUI.Binding<T>) {
+        self.options = options
+        self._selection = selection
+    }
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options.indices, id: \.self) { i in
+                let opt = options[i]
+                Button { selection = opt.0 } label: {
+                    Text(opt.1)
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .foregroundStyle(selection == opt.0 ? theme.accentText : theme.text2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(selection == opt.0 ? theme.raised : Color.clear)
+                                .shadow(color: selection == opt.0 ? .black.opacity(theme.isDark ? 0.35 : 0.08) : .clear, radius: 1, y: 0.5)
+                        )
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(theme.control))
+    }
+}
+
+// MARK: - Toast
+
+struct ToastView: View {
+    let message: String
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    var body: some View {
+        HStack(spacing: 8) {
+            CarbonIcon(name: "checkmark.circle.fill", size: 14).foregroundStyle(theme.green)
+            Text(message).font(.system(size: 13, weight: .medium)).foregroundStyle(theme.text).lineLimit(2)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.raised).shadow(color: .black.opacity(0.16), radius: 9, y: 3))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
+    }
+}
+
+// MARK: - Key-value rows (transcript inspector, about, etc.)
+
+struct InfoRow: View {
+    let label: String
+    let value: String
+    var mono: Bool = false
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    private var _app = SwiftUI.EnvironmentObject<AppState>()
+    private var app: AppState { _app.wrappedValue }
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label).font(app.font(12.5)).foregroundStyle(theme.text2)
+            Spacer(minLength: 8)
+            Text(value)
+                .font(mono ? .system(size: 12, design: .monospaced) : app.font(12.5, .medium))
+                .foregroundStyle(theme.text)
+                .multilineTextAlignment(.trailing)
+                .textSelection(.enabled)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6.5)
+    }
+}
+
+/// Labeled settings row used across Settings.
+struct SettingsCard<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.raised))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
+    }
+}
+
+struct SettingsToggleRow: View {
+    let title: String
+    var subtitle: String? = nil
+    private let _isOn: SwiftUI.Binding<Bool>
+    private var isOn: Bool {
+        get { _isOn.wrappedValue }
+        nonmutating set { _isOn.wrappedValue = newValue }
+    }
+    init(title: String, subtitle: String? = nil, isOn: SwiftUI.Binding<Bool>) {
+        self.title = title
+        self.subtitle = subtitle
+        self._isOn = isOn
+    }
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    private var _app = SwiftUI.EnvironmentObject<AppState>()
+    private var app: AppState { _app.wrappedValue }
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(app.font(13, .medium)).foregroundStyle(theme.text)
+                if let s = subtitle { Text(s).font(app.font(12)).foregroundStyle(theme.text2).fixedSize(horizontal: false, vertical: true) }
+            }
+            Spacer(minLength: 12)
+            Toggle(title, isOn: _isOn).labelsHidden().toggleStyle(.switch).tint(theme.accent).controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+    }
+}
+
+struct RowDivider: View {
+    private var _theme = SwiftUI.Environment(\.theme)
+    private var theme: Theme { _theme.wrappedValue }
+    var body: some View { Rectangle().fill(theme.hairline).frame(height: 1).padding(.leading, 14) }
+}
+
+
+// MARK: - Flow layout for tag rows
+
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxW = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 0, maxX: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > 0 && x + s.width > maxW { x = 0; y += rowH + spacing; rowH = 0 }
+            x += s.width + spacing; rowH = max(rowH, s.height); maxX = max(maxX, x - spacing)
+        }
+        return CGSize(width: min(maxX, maxW == .infinity ? maxX : maxW), height: y + rowH)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowH: CGFloat = 0
+        for v in subviews {
+            let s = v.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + s.width > bounds.maxX { x = bounds.minX; y += rowH + spacing; rowH = 0 }
+            v.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(s))
+            x += s.width + spacing; rowH = max(rowH, s.height)
+        }
+    }
+}

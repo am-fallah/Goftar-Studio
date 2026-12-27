@@ -1,0 +1,9 @@
+;; Additional local test restrictions for the app, reader and CLI.
+(version 1)
+(allow default)
+(deny network-outbound (remote ip "*:*"))
+(deny file-read* (subpath "/opt/homebrew") (subpath "/usr/local"))
+(deny process-exec (subpath "/opt/homebrew") (subpath "/usr/local")
+    (subpath "/Library/Developer") (subpath "/Applications/Xcode.app")
+    (literal "/usr/bin/python3") (literal "/usr/bin/swift")
+    (literal "/usr/bin/ffmpeg") (literal "/usr/bin/ffprobe"))

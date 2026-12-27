@@ -1,0 +1,65 @@
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -55,4 +55,5 @@
+     pending: Vec<f32>, // input not making a whole frame yet
+     aud: Vec<f32>,     // kept audio, whole frames
++    silence_head: Vec<f32>, // Goftar: first 20 frames used by compress() on an all-quiet turn
+     vf: Vec<bool>,     // their voiced flags
+     last_end: f64,     // end of the last committed word (s)
+@@ -107,4 +108,5 @@
+             pending: Vec::new(),
+             aud: Vec::new(),
++            silence_head: Vec::new(),
+             vf: Vec::new(),
+             last_end: 0.0,
+@@ -352,8 +354,16 @@
+             return;
+         }
+-        let (x, map) = {
++        let (mut x, mut map) = {
+             let (fr, v) = self.frames(a, b);
+             compress(fr, v, a)
+         };
++        // A trailing, entirely unvoiced region uses its first 20 and last 25
++        // frames. Preserve both the original samples and absolute frame numbers.
++        if !self.silence_head.is_empty() {
++            x[..self.silence_head.len()].copy_from_slice(&self.silence_head);
++            for (i, frame) in map.iter_mut().take(20).enumerate() {
++                *frame = self.open0 / FR + i as i64;
++            }
++        }
+         self.dec_len = map.len() as i64 * FR;
+         if map.is_empty() {
+@@ -434,4 +444,5 @@
+         let b = (cut as f64 / FR as f64).round() as i64 * FR;
+         self.open.drain(..n);
++        self.silence_head.clear();
+         self.open0 = b;
+         self.ctx_len = ctx;
+@@ -602,6 +613,26 @@
+         self.vf.push(voiced);
+         if voiced {
++            self.silence_head.clear();
+             self.full_dirty = true;
+         }
++        // Goftar: trim() normally runs on sentence boundaries. A silent
++        // microphone has no such boundary. Keep more than the maximum 30 s
++        // end-of-turn window, without advancing any ASR or VAD clocks.
++        let retained = self.pos - self.aud0;
++        if !self.spoke && retained > 36 * SR && self.ctx_len == 0
++            && self.quiet * FR >= self.pos - self.open0
++        {
++            if self.silence_head.is_empty() {
++                self.silence_head = self.audio(self.open0, self.open0 + 20 * FR).to_vec();
++            }
++            let drop = ((retained - 31 * SR) / FR) as usize;
++            self.aud.drain(..drop * FR as usize);
++            self.vf.drain(..drop);
++            self.aud0 += drop as i64 * FR;
++        } else if retained > 75 * SR {
++            // Pathological continuous activation with no usable split (e.g.
++            // sustained noise). Use the existing final pass before trimming.
++            self.end_sentence();
++        }
+         if self.stoks.len() > self.ntok {
+             self.full_dirty = true; // the stream heard something even if the VAD did not say so

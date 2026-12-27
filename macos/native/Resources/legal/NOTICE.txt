@@ -1,0 +1,55 @@
+Goftar Studio for Mac 1.0.0
+============================
+
+Developer: AmirMohammad Fallah <a.m.fallah@aol.com>
+Copyright (C) 2026 Goftar Studio contributors
+License: GNU General Public License, version 3 or later (GPL-3.0-or-later)
+
+This program is free software. You can redistribute it and/or modify it
+under the terms of the GNU General Public License as published by the
+Free Software Foundation, either version 3 of the License, or (at your
+option) any later version.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY, including the implied warranties of MERCHANTABILITY and
+FITNESS FOR A PARTICULAR PURPOSE. See LICENSE.txt for the full license.
+
+The companion Goftar-Studio-1.0.0-source.tar.gz archive contains the Mac
+source, build scripts, pinned engine source, patch, bundled model files,
+media reader and FFmpeg sources. Make it available alongside the installer.
+
+TinyASR
+-------
+Copyright the TinyASR authors (dkaraush / Telegram).
+GPL-3.0-or-later. See TinyASR-LICENSE.txt.
+https://github.com/dkaraush/tinyasr
+Revision 39021c5372df3d311c9968583c60331e03ab097b
+https://huggingface.co/TelegramMessenger/TinyASR
+Revision 7a22af6ecb5b28aab96afb92be6b528b079a4d7d
+
+The Mac app links the native TinyASR runtime. Goftar Studio modified
+src/session.rs in December 2026 to limit memory use during long recordings.
+The changes are in native/Patches/tinyasr-session.patch.
+
+Included packs: Persian (fa), English/Russian/Ukrainian (en-ru-uk).
+Included helpers: TinyLID, TinyPAR and Silero VAD.
+Official model updates are optional. The authors of TinyASR and Telegram
+do not sponsor or endorse Goftar Studio.
+
+Silero VAD
+----------
+Copyright (c) 2020 Silero Team. MIT license. See Silero-VAD-MIT.txt.
+https://github.com/snakers4/silero-vad
+
+FFmpeg
+------
+GoftarMedia links FFmpeg 9.1 for local media decoding.
+Copyright the FFmpeg developers. LGPL-2.1-or-later.
+See FFmpeg.txt and FFmpeg-LGPL-2.1.txt.
+https://ffmpeg.org/
+
+Vazirmatn
+---------
+Copyright 2015 The Vazirmatn Project Authors.
+SIL Open Font License 1.1. See Vazirmatn-OFL.txt.
+https://github.com/rastikerdar/vazirmatn
