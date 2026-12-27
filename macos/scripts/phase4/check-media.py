@@ -9,7 +9,8 @@ fixtures = work / 'fixtures'
 original = root.parent / 'web/tests/fixtures'
 bench = root / 'native/.build/release/goftar-bench'
 command = ['/usr/bin/sandbox-exec', '-f', root / 'scripts/phase4/offline.sb', bench]
-support = Path(tempfile.mkdtemp(dir=work, prefix='media-check-'))
+session = tempfile.TemporaryDirectory(dir=work, prefix='media-check-')
+support = Path(session.name)
 env = dict(PATH='/usr/bin:/bin', HOME=str(support), CFFIXED_USER_HOME=str(support),
            GOFTAR_SUPPORT_DIR=str(support), TMPDIR=str(support))
 def call(*args):
@@ -65,6 +66,7 @@ for ext in ('mkv','m4a'):
     check(name, label=ext+'-cancel', cancel=True, fail=True)
     check(name, label=ext+'-retry-1hour', duration=3600, language=None, native=ext=='m4a')
 assert not list(support.rglob('Goftar-??????'))
+session.cleanup()
 report = dict(passed=sum(r['match'] for r in rows),total=len(rows),unlinkedScratchResidue=0,rows=rows)
 (work / 'media.json').write_text(json.dumps(report,indent=2,ensure_ascii=False)+'\n')
 assert report['passed']==report['total'], [r['case'] for r in rows if not r['match']]

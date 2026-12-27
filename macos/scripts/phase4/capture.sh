@@ -13,7 +13,10 @@ mkdir -p "$WORK"
 APP="${GOFTAR_TEST_APP:-$ROOT/build/Goftar Studio.app}/Contents/MacOS/GoftarStudio"
 export GOFTAR_FIXTURE_DIR="${GOFTAR_FIXTURES:-$ROOT/../web/tests/fixtures}"
 export GOFTAR_TEST_MEDIA="$WORK/fixtures"
-export GOFTAR_SUPPORT_DIR="$(mktemp -d "$WORK/gui-$MODE.XXXXXX")"
+GOFTAR_SUPPORT_DIR="$(mktemp -d "$WORK/gui-$MODE.XXXXXX")"
+export GOFTAR_SUPPORT_DIR
+# The JSON and native windows are retained. The isolated test library is disposable.
+trap 'rm -rf -- "$GOFTAR_SUPPORT_DIR/models" "$GOFTAR_SUPPORT_DIR/media" "$GOFTAR_SUPPORT_DIR/Temporary"' EXIT
 export HOME="$GOFTAR_SUPPORT_DIR/Home" CFFIXED_USER_HOME="$GOFTAR_SUPPORT_DIR/Home"
 export TMPDIR="$GOFTAR_SUPPORT_DIR/Temporary"
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
