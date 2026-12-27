@@ -21,10 +21,17 @@ const CODE_ENTRIES = [
   'vercel.json',
   'src',
   'scripts',
-  'tests',
+  'tests/unit',
+  'tests/e2e',
+  'tests/fixtures/README.md',
+  'tests/fixtures/audio/README.md',
+  'tests/fixtures/manifest.json',
+  'tests/fixtures/audio/fa-competition.wav',
+  'tests/fixtures/audio/fa-scientists.wav',
+  'tests/fixtures/audio/en-islands.wav',
+  'tests/fixtures/audio/en-satellite.wav',
   'upstream',
-  'bench',
-  'docs',
+  'docs/licensing.md',
   'public/icons',
   'public/legal',
   'public/manifest.webmanifest',
@@ -71,10 +78,12 @@ function collectFiles(root, entry, out) {
   const rel = entry.split(path.sep).join('/');
   if (rel === 'tests/fixtures/generated' || rel === 'public/source') return;
   const abs = path.join(root, entry);
-  if (!fs.existsSync(abs)) return;
+  if (!fs.existsSync(abs)) throw new Error('Missing source input: ' + rel);
   const st = fs.lstatSync(abs);
-  if (st.isSymbolicLink()) return;
+  if (st.isSymbolicLink()) throw new Error('Unexpected symlink: ' + rel);
   if (st.isFile()) {
+    if (/\.(?:mp[34]|mov|m4a|webm|mkv|avi|flac|sqlite|pem|key|dmg|log|zip|goftar\.json)$/i.test(rel)
+      || path.basename(abs).startsWith('.env')) throw new Error('Unexpected source input: ' + rel);
     if (path.basename(abs) === '.DS_Store') return;
     out.push({ rel: entry.split(path.sep).join('/'), abs, size: st.size });
     return;
@@ -104,7 +113,7 @@ function tarGz(root, entries) {
   };
   for (const f of files) {
     addDirs(f.rel);
-    chunks.push(tarHeader(f.rel, f.size, 0o644, '0'));
+    chunks.push(tarHeader(f.rel, f.size, f.rel.endsWith('/build.sh') ? 0o755 : 0o644, '0'));
     chunks.push(fs.readFileSync(f.abs));
     const pad = (512 - (f.size % 512)) % 512;
     if (pad) chunks.push(Buffer.alloc(pad));
@@ -120,34 +129,45 @@ export function writeSourceArchives(root, outDir) {
   for (const f of fs.readdirSync(outDir)) {
     if (f.endsWith('.tar.gz') || f === 'README.txt' || f === 'SHA256SUMS') fs.rmSync(path.join(outDir, f), { force: true });
   }
+  const tiny = JSON.parse(fs.readFileSync(path.join(root, 'upstream/tinyasr.lock.json'), 'utf8'));
+  const engineSource = [];
+  for (const [file, hash] of Object.entries(tiny.files)) {
+    if (file.startsWith('models/') || file.endsWith('.wasm')) continue;
+    const rel = 'vendor/tinyasr/' + file;
+    const input = fs.readFileSync(path.join(root, rel));
+    if (crypto.createHash('sha256').update(input).digest('hex') !== hash) {
+      throw new Error('Unexpected TinyASR source: ' + file);
+    }
+    engineSource.push(rel);
+  }
   const written = [];
   const emit = (name, entries, label) => {
     const data = tarGz(root, entries);
     fs.writeFileSync(path.join(outDir, name), data);
     written.push({ name, bytes: data.length, sha256: crypto.createHash('sha256').update(data).digest('hex'), label });
   };
-  emit(`goftar-studio-${version}-source.tar.gz`, CODE_ENTRIES, 'Goftar Studio application source, build scripts, tests, documentation, upstream metadata and notices');
+  emit(`goftar-studio-${version}-source.tar.gz`, [...CODE_ENTRIES, ...engineSource], 'Goftar Studio and TinyASR source, build scripts, tests, documentation, upstream metadata and notices');
   for (const g of BINARY_GROUPS) emit(`goftar-studio-${version}-${g.suffix}.tar.gz`, g.entries, g.label);
 
   const readme = [
-    `Goftar Studio ${version} — corresponding source`,
+    `Goftar Studio ${version} | corresponding source`,
     '=================================================',
     '',
-    'These archives are shipped with every production build of Goftar Studio to satisfy the',
-    'GNU GPL v3.0-or-later corresponding-source obligation (GPL-3.0-or-later; see LICENSE and NOTICE).',
-    'They are byte-for-byte the source inputs used to produce this build.',
+    'Goftar Studio is GPL-3.0-or-later. See LICENSE, NOTICE and docs/licensing.md.',
+    'These archives contain project inputs and the prebuilt FFmpeg web runtime.',
+    'Before distributing binaries, also provide matching upstream and codec sources.',
     '',
     'Extract all archives at the repository root (they contain non-overlapping paths), then run:',
     '  npm ci',
     '  npm run build',
     '',
     'Archives:',
-    ...written.map((w) => `  ${w.name}  (${(w.bytes / 1e6).toFixed(2)} MB)  — ${w.label}`),
+    ...written.map((w) => `  ${w.name}  (${(w.bytes / 1e6).toFixed(2)} MB)  | ${w.label}`),
     '',
-    'Unmodified upstream components and exact pinned revisions are listed in NOTICE and docs/licensing.md:',
+    'Upstream components and pinned revisions are listed in NOTICE and docs/licensing.md.',
     '  TinyASR: https://github.com/dkaraush/tinyasr @ 39021c5372df3d311c9968583c60331e03ab097b',
     '  TinyASR models: https://huggingface.co/TelegramMessenger/TinyASR @ 7a22af6ecb5b28aab96afb92be6b528b079a4d7d',
-    '  FFmpeg WASM: https://github.com/ffmpegwasm/ffmpeg.wasm (@ffmpeg/core 0.12.10, @ffmpeg/ffmpeg 0.12.15)',
+    '  FFmpeg WASM: https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v12.15 (@ffmpeg/core 0.12.10, @ffmpeg/ffmpeg 0.12.15)',
     '  Vazirmatn: https://github.com/rastikerdar/vazirmatn (OFL-1.1)',
     '',
   ].join('\n');

@@ -1,0 +1,49 @@
+Goftar Studio
+Copyright (C) 2026 AmirMohammad Fallah and Goftar Studio contributors
+Developer: AmirMohammad Fallah <a.m.fallah@aol.com>
+Source: https://github.com/am-fallah/Goftar-Studio
+
+Goftar Studio is free software under the GNU General Public License,
+version 3 or any later version. It comes without warranty, including
+the implied warranties of merchantability and fitness for a particular
+purpose. See LICENSE. Individual components retain their own terms.
+
+Speech engine and models
+  TinyASR, TinyLID and TinyPAR by the TinyASR authors (dkaraush / Telegram).
+  GPL-3.0-or-later. TinyASR source and model files are obtained separately.
+  https://github.com/dkaraush/tinyasr
+  Revision 39021c5372df3d311c9968583c60331e03ab097b
+  https://huggingface.co/TelegramMessenger/TinyASR
+  Revision 7a22af6ecb5b28aab96afb92be6b528b079a4d7d
+  The native build modifies src/session.rs in a build copy using
+  macos/native/Patches/tinyasr-session.patch (December 2026).
+  See the upstream README for YODAS v3 and other training credits.
+  Silero VAD, Copyright (c) 2020 Silero Team, MIT.
+  https://github.com/snakers4/silero-vad
+
+Media
+  GoftarMedia and its statically linked FFmpeg 9.1 libraries are
+  LGPL-2.1-or-later. Copyright the FFmpeg developers.
+  https://ffmpeg.org/ and macos/ThirdParty/FFmpeg/README.md
+  The browser uses @ffmpeg/core 0.12.10 (GPL-2.0-or-later) and
+  @ffmpeg/ffmpeg 0.12.15 (MIT, Copyright (c) 2019 Jerome Wu).
+  https://github.com/ffmpegwasm/ffmpeg.wasm/tree/v12.15
+
+Interface
+  Vazirmatn, Copyright 2015 The Vazirmatn Project Authors, SIL OFL 1.1.
+  https://github.com/rastikerdar/vazirmatn
+  React, React DOM and Scheduler, Copyright (c) Meta Platforms, Inc.
+  and affiliates, MIT. See web/public/legal/React-MIT.txt.
+
+Test material
+  Google FLEURS, CC BY 4.0, https://huggingface.co/datasets/google/fleurs
+  https://creativecommons.org/licenses/by/4.0/
+  Four unmodified development clips and their reference text are in
+  web/tests/fixtures/. See manifest.json there for IDs and checksums.
+  Test scripts derive PCM, repeated speech and synthetic video fixtures.
+  Screenshots include sample recognition results and fictional projects.
+
+The edition-specific notices and full license texts are in web/NOTICE,
+web/public/legal/ and macos/native/Resources/legal/. See docs/RELEASING.md
+before distributing binaries or serving a compiled web application.
+Goftar Studio is independent of Telegram and the upstream projects.
