@@ -75,10 +75,12 @@ enum SnapshotRunner {
             await PhaseFourChecks.run(app, out: out, mode: mode)
             exit(0)
         }
+        #if GOFTAR_COMPARISON
         if mode == "waves" || mode == "wave-stills" || mode == "motion" {
             await captureWaveforms(app, out: out, mode: mode)
             exit(0)
         }
+        #endif
         await sleep(900)
 
         await setWindow(1360, 900)

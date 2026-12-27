@@ -1,4 +1,4 @@
-#if GOFTAR_REVIEW
+#if GOFTAR_COMPARISON
 import AppKit
 import AVFoundation
 import GoftarKit

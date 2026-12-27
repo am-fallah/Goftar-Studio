@@ -61,15 +61,6 @@ struct LiveView: View {
     }
 
     @ViewBuilder private var toolbar: some View {
-        #if GOFTAR_REVIEW
-        if app.waveformReviewEnabled {
-            Button { WaveformReview.shared.open(app) } label: {
-                Label("Compare", systemImage: "waveform")
-            }
-            .buttonStyle(CarbonButtonStyle(variant: .subtle, compact: true))
-            .help("Compare waveforms · ⌥⌘R")
-        }
-        #endif
         if status == .completed, let project = app.liveProject {
             TranscriptCopyMenuButton().disabled(project.segments.isEmpty)
             Button { app.exportSheet = true } label: {
@@ -103,11 +94,9 @@ struct LiveView: View {
                 .font(app.font(14)).foregroundStyle(theme.text2)
                 .multilineTextAlignment(.center).lineSpacing(3)
                 .frame(maxWidth: 430).padding(.top, 6)
-            SpeechControls(live: true).padding(.top, compact ? 18 : 24)
-            WaveformCanvas(signal: .empty, mode: .standby, style: app.waveformStyle)
-                .frame(maxWidth: 450, maxHeight: compact ? 64 : 78)
-                .padding(.vertical, compact ? 8 : 13)
-                .accessibilityHidden(true)
+            SpeechControls(live: true)
+                .padding(.top, compact ? 18 : 24)
+                .padding(.bottom, compact ? 18 : 22)
             Button { app.beginNewLiveRecording() } label: {
                 HStack(spacing: 8) {
                     CarbonIcon(name: "mic.fill", size: 15)

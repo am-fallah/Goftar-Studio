@@ -5,7 +5,7 @@ import Foundation
 import GoftarKit
 
 enum WaveformStyle: String, CaseIterable {
-    #if GOFTAR_REVIEW
+    #if GOFTAR_COMPARISON
     case graphite = "Graphite"
     case native = "Native"
     #endif
@@ -13,7 +13,7 @@ enum WaveformStyle: String, CaseIterable {
 
     var pitch: CGFloat {
         switch self {
-        #if GOFTAR_REVIEW
+        #if GOFTAR_COMPARISON
         case .graphite: return 6.5
         case .native: return 3
         #endif
@@ -52,7 +52,7 @@ struct WaveformDrawing: Equatable {
         let t = abs(x - 0.5) * 2
         let falloff = pow(max(0, 1 - t * t), 2)
         switch style {
-        #if GOFTAR_REVIEW
+        #if GOFTAR_COMPARISON
         case .graphite:
             let h = (0.13 + 0.72 * abs(sin(29 * x) * cos(13 * x)) + 0.11 * sin(113 * x)) * falloff
             return (h, h)
@@ -70,7 +70,7 @@ struct WaveformDrawing: Equatable {
 
     private func amplitude(_ frame: WaveformFrame) -> (Double, Double) {
         switch style {
-        #if GOFTAR_REVIEW
+        #if GOFTAR_COMPARISON
         case .graphite:
             // Graphite used sqrt(peak) with peak-dependent opacity.
             let h = min(1, 1.48 * sqrt(Double(frame.peak)) + 0.16 * Double(frame.level))
@@ -111,7 +111,7 @@ struct WaveformDrawing: Equatable {
 
         ctx.setFillColor(blue((dark ? 0.23 : 0.16) * alpha))
         ctx.fill(CGRect(x: rect.minX, y: mid - pixel, width: rect.width, height: 2 * pixel))
-        #if GOFTAR_REVIEW
+        #if GOFTAR_COMPARISON
         if style == .native {
             ctx.setFillColor(CGColor(gray: dark ? 0.86 : 0.12, alpha: 0.24))
             for i in 0...40 {
@@ -158,7 +158,7 @@ struct WaveformDrawing: Equatable {
             let played = cursor.map { x < $0 ? 1.0 : (dark ? 0.50 : 0.45) } ?? 1
             let intensity = played * edge
             switch style {
-            #if GOFTAR_REVIEW
+            #if GOFTAR_COMPARISON
             case .graphite:
                 bar(x, body, intensity * (0.35 + min(0.65, body * 0.96)))
             case .native:

@@ -1,4 +1,4 @@
-#if GOFTAR_REVIEW
+#if GOFTAR_COMPARISON
 // Isolated development tool. It never requests microphone access, plays sound,
 // creates a project or writes a waveform preference.
 import SwiftUI

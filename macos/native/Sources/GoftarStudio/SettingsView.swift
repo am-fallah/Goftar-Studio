@@ -362,32 +362,30 @@ struct SettingsView: View {
     // MARK: Privacy
 
     private var privacySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            CarbonCard(padding: 16) {
-                HStack(alignment: .top, spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.greenSoft).frame(width: 38, height: 38)
-                        CarbonIcon(name: "lock.shield", size: 17).foregroundStyle(theme.green)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(app.t("settings.privacyTitle")).font(app.font(14, .semibold)).foregroundStyle(theme.text)
-                        Text(app.t("settings.privacyBody")).font(app.font(12.5)).foregroundStyle(theme.text2).fixedSize(horizontal: false, vertical: true)
-                    }
+        VStack(spacing: 12) {
+            privacyCard("lock.shield", color: theme.green, fill: theme.greenSoft,
+                        title: "settings.privacyTitle", body: "settings.privacyBody", note: "settings.recoveryNote")
+            privacyCard("network", color: theme.accentText, fill: theme.accentSoft,
+                        title: "settings.networkTitle", body: "settings.networkBody", note: "settings.networkHosts")
+        }
+    }
+
+    private func privacyCard(_ icon: String, color: Color, fill: Color,
+                             title: String, body: String, note: String) -> some View {
+        CarbonCard(padding: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                CarbonIcon(name: icon, size: 17)
+                    .foregroundStyle(color)
+                    .frame(width: 38, height: 38)
+                    .background(fill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(app.t(title)).font(app.font(14, .semibold)).foregroundStyle(theme.text)
+                    Text(app.t(body)).font(app.font(12.5)).foregroundStyle(theme.text2)
+                    Text(app.t(note)).font(app.font(12)).foregroundStyle(theme.text2).padding(.top, 4)
                 }
-            }
-            CarbonCard(padding: 16) {
-                HStack(alignment: .top, spacing: 12) {
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.accentSoft).frame(width: 38, height: 38)
-                        CarbonIcon(name: "network", size: 17).foregroundStyle(theme.accentText)
-                    }
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(app.t("settings.networkTitle")).font(app.font(14, .semibold)).foregroundStyle(theme.text)
-                        Text(app.t("settings.networkBody")).font(app.font(12.5)).foregroundStyle(theme.text2).fixedSize(horizontal: false, vertical: true)
-                        Text(app.tOr("settings.networkHosts", "Endpoints used only on your request: huggingface.co (model catalogue, pack downloads) and github.com (links opened in your browser).", "نشانی‌هایی که فقط با درخواست شما استفاده می‌شوند: huggingface.co (فهرست و دریافت بسته‌های مدل) و github.com (پیوندهایی که در مرورگر باز می‌شوند)."))
-                            .font(app.font(11.5)).foregroundStyle(theme.text3).padding(.top, 4).fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }

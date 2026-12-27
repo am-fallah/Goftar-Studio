@@ -332,7 +332,8 @@ struct SettingsCard<Content: View>: View {
     private var _theme = SwiftUI.Environment(\.theme)
     private var theme: Theme { _theme.wrappedValue }
     var body: some View {
-        VStack(spacing: 0) { content() }
+        VStack(alignment: .leading, spacing: 0) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.raised))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(theme.hairline, lineWidth: 1))
     }

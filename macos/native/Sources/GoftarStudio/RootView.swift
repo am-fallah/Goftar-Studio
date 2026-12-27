@@ -120,17 +120,13 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 9) {
-                AppLogo(size: 28).accessibilityHidden(true)
-                if !app.sidebarCollapsed {
-                    Text(app.isRTL ? "گفتار استودیو" : "Goftar Studio")
-                        .font(app.font(15, .semibold)).foregroundStyle(theme.text).lineLimit(1)
-                }
+            if !app.sidebarCollapsed {
+                Text(app.isRTL ? "گفتار استودیو" : "Goftar Studio")
+                    .font(app.font(15, .semibold)).foregroundStyle(theme.text).lineLimit(1)
+                    .padding(.horizontal, 20)
+                    .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                    .accessibilityAddTraits(.isHeader)
             }
-            .padding(.horizontal, app.sidebarCollapsed ? 0 : 16)
-            .frame(maxWidth: .infinity, alignment: app.sidebarCollapsed ? .center : .leading)
-            .frame(height: 52)
-            .accessibilityLabel("Goftar Studio")
             ScrollView(.vertical, showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(groups.enumerated()), id: \.offset) { gi, group in
@@ -147,7 +143,7 @@ struct SidebarView: View {
                         }
                     }
                 }
-                .padding(.top, 4)
+                .padding(.top, app.sidebarCollapsed ? 12 : 4)
             }
             Spacer(minLength: 0)
             footer

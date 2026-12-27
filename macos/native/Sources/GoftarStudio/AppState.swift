@@ -148,9 +148,8 @@ final class AppState: ObservableObject {
         get { liveSignal.snapshot }
         set { liveSignal.snapshot = newValue }
     }
-    #if GOFTAR_REVIEW
+    #if GOFTAR_COMPARISON
     @Published var waveformStyle: WaveformStyle = .goftar
-    let waveformReviewEnabled = CommandLine.arguments.contains("--waveform-review") && AppPaths.hasExplicitSupportPath
     #else
     let waveformStyle = WaveformStyle.goftar
     #endif

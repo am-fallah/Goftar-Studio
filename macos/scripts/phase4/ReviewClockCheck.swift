@@ -26,7 +26,7 @@ struct ComparisonCheck {
                     throw EngineError("Test requires a visible, loaded window")
                 }
                 print("Fresh source loaded", source.count, "centiseconds")
-                guard state.waveformReviewEnabled, state.waveformStyle == .goftar, review.time == source.cursor else { throw EngineError("Default") }
+                guard state.waveformStyle == .goftar, review.time == source.cursor else { throw EngineError("Default") }
                 review.select(.normal)
                 review.play()
                 try await Task.sleep(for: .milliseconds(520))

@@ -22,7 +22,7 @@ for f in native/Sources/GoftarStudio/*.swift; do
     [ "${f##*/}" = GoftarApp.swift ] || sources+=("$f")
 done
 sed '/^@main$/d' native/Sources/GoftarStudio/GoftarApp.swift > "$TEMP/GoftarApp.swift"
-swiftc -parse-as-library -j 4 -module-name ReviewControlCheck -D GOFTAR_REVIEW \
+swiftc -parse-as-library -j 4 -module-name ReviewControlCheck -D GOFTAR_REVIEW -D GOFTAR_COMPARISON \
   -target arm64-apple-macosx14.0 -I "$LIB" -I native/Sources/CTinyASR/include \
   -Xcc "-fmodule-map-file=$MAP" -L native/vendor -ltinyasr -lsqlite3 -lz \
   -module-cache-path "$OUT/type-cache" scripts/phase4/ReviewClockCheck.swift \
@@ -33,6 +33,6 @@ export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 export GOFTAR_FIXTURE_DIR="${GOFTAR_FIXTURES:-$ROOT/../web/tests/fixtures}"
 export GOFTAR_SUPPORT_DIR="$TEMP/Library" HOME="$TEMP/Home" CFFIXED_USER_HOME="$TEMP/Home" TMPDIR="$TEMP/Tmp"
 mkdir -p "$GOFTAR_SUPPORT_DIR" "$HOME" "$TMPDIR"
-sandbox-exec -f scripts/phase4/offline.sb "$TEMP/check" --waveform-review -ApplePersistenceIgnoreState YES \
+sandbox-exec -f scripts/phase4/offline.sb "$TEMP/check" -ApplePersistenceIgnoreState YES \
   | tee "$OUT/review-clock.txt"
 grep -qx PASS "$OUT/review-clock.txt"

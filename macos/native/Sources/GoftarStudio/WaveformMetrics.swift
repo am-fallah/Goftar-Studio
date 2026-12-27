@@ -178,11 +178,7 @@ extension PhaseFourChecks {
         app.go(.live)
         app.liveStatus = .listening
         try await measure("timerOnly", seconds: 4, active: true, meter: false)
-        for style in WaveformStyle.allCases {
-            app.waveformStyle = style
-            try await measure(style.rawValue, seconds: 6, active: true)
-        }
-        app.waveformStyle = .goftar
+        try await measure(app.waveformStyle.rawValue, seconds: 6, active: true)
         app.liveStatus = .paused
         try await measure("paused", seconds: 2)
         app.liveStatus = .listening

@@ -5,14 +5,14 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 MODE="${1:-phase4-live}"
 case "$MODE" in
-    phase4-live|phase4-studio|phase4-settings|phase4-models|phase4-surfaces|phase4-metrics|waves|wave-stills|motion|phase3) ;;
+    phase4-live|phase4-studio|phase4-settings|phase4-models|phase4-surfaces|phase4-metrics|phase3) ;;
     *) echo "Unknown capture mode $MODE" >&2; exit 2 ;;
 esac
-WORK="$ROOT/build/phase4"
+WORK="$ROOT/build/phase4.1"
 mkdir -p "$WORK"
-APP="${GOFTAR_TEST_APP:-$ROOT/build/Goftar Studio.app}/Contents/MacOS/GoftarStudio"
+APP="${GOFTAR_TEST_APP:-$WORK/Goftar Studio.app}/Contents/MacOS/GoftarStudio"
 export GOFTAR_FIXTURE_DIR="${GOFTAR_FIXTURES:-$ROOT/../web/tests/fixtures}"
-export GOFTAR_TEST_MEDIA="$WORK/fixtures"
+export GOFTAR_TEST_MEDIA="$ROOT/build/phase4/fixtures"
 GOFTAR_SUPPORT_DIR="$(mktemp -d "$WORK/gui-$MODE.XXXXXX")"
 export GOFTAR_SUPPORT_DIR
 # The JSON and native windows are retained. The isolated test library is disposable.
@@ -30,7 +30,7 @@ cd "$HOME"
 if [ -n "${GOFTAR_TEST_APP:-}" ]; then
     PROFILE="$(cat "$ROOT/scripts/phase4/offline.sb" "$ROOT/scripts/phase4/isolated.sb")"
     RUNNER=(sandbox-exec -D "SOURCE=$ROOT/native" -D "VENDOR=$ROOT/vendor" -D "THIRD=$ROOT/ThirdParty"
-        -D "APP=$ROOT/build/Goftar Studio.app" -D "STANDARD=$WORK/standard" -D "MODELS=$ROOT/build/models"
+        -D "APP=$WORK/Goftar Studio.app" -D "STANDARD=$WORK/standard" -D "MODELS=$ROOT/build/models"
         -D "LIBS=$ROOT/build/media-libraries" -D "CLI=$ROOT/build/media-comparison" -p "$PROFILE")
 else
     RUNNER=(sandbox-exec -f "$ROOT/scripts/phase4/offline.sb")

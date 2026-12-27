@@ -9,9 +9,9 @@ import sys
 from pathlib import Path
 
 root = Path(__file__).resolve().parents[2]
-work = root / 'build/phase4'
-baseline = work / 'audit/Original.app'
-candidate = root / 'build/Goftar Studio.app'
+work = root / 'build/phase4.1'
+baseline = root / 'build/Goftar Studio.app'
+candidate = work / 'Goftar Studio.app'
 standard = work / 'standard/Goftar Studio.app'
 libs = root / 'build/media-libraries'
 def digest(path):
@@ -51,7 +51,7 @@ def audit(bundle, review):
     res = contents / 'Resources'
     info = plistlib.loads((contents / 'Info.plist').read_bytes())
     assert info['LSMinimumSystemVersion'] == '14.0' and info['CFBundleShortVersionString'] == '1.0.0'
-    assert info['CFBundleIdentifier'] == 'com.goftarstudio.mac' + ('.review' if review else '')
+    assert info['CFBundleIdentifier'] == 'com.goftarstudio.mac' + ('.review41' if review else '')
     assert 'AmirMohammad Fallah' in info['NSHumanReadableCopyright']
     assert not any(p.is_symlink() for p in bundle.rglob('*'))
     macho = {contents / 'MacOS/GoftarStudio', contents / 'Helpers/GoftarMedia'}
@@ -61,7 +61,7 @@ def audit(bundle, review):
     assert set(filter(is_code, files(bundle))) == macho
     main = (contents / 'MacOS/GoftarStudio').read_bytes()
     for token in [b'--waveform-review', b'WaveformReview', b'Compare Waveforms']:
-        assert (token in main) == review, token
+        assert token not in main, token
     assert digest(contents / 'Helpers/GoftarMedia') == digest(libs / 'GoftarMedia')
     assert sorted(p.name for p in files(res / 'Models')) == [
         'en-ru-uk.tzf.gz', 'fa.tzf.gz', 'silero_vad.onnx.gz', 'tinylid.bin.gz', 'tinypar.tpar.gz']

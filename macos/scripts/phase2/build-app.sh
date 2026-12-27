@@ -7,12 +7,12 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NATIVE="$ROOT/native"
 RES="$NATIVE/Resources"
 SRC_RES="$NATIVE/Sources/GoftarKit/Resources"
-APP="$ROOT/build/Goftar Studio.app"
+APP="$ROOT/build/phase4.1/Goftar Studio.app"
 CONFIG="${GOFTAR_BUILD_CONFIG:-release}"
 REVIEW="${GOFTAR_REVIEW:-1}"
 if [ "$REVIEW" = 0 ]; then
   # Keep a check of the normal target separate from the owner's development app.
-  APP="$ROOT/build/phase4/standard/Goftar Studio.app"
+  APP="$ROOT/build/phase4.1/standard/Goftar Studio.app"
 fi
 
 echo "==> Preparing the local media reader"
@@ -163,7 +163,7 @@ PLIST
 # NSWindow frame autosaving and the app support folder. Give review windows
 # their own defaults domain while keeping the ordinary product identity intact.
 if [ "$REVIEW" = 1 ]; then
-  plutil -replace CFBundleIdentifier -string com.goftarstudio.mac.review "$APP/Contents/Info.plist"
+  plutil -replace CFBundleIdentifier -string com.goftarstudio.mac.review41 "$APP/Contents/Info.plist"
 fi
 plutil -lint "$APP/Contents/Info.plist" >/dev/null
 
